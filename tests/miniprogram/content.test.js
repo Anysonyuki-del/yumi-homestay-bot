@@ -19,7 +19,8 @@ const STORE = {
 const HOME_EMPTY = { statusCode: 200, data: { store: null, banners: [] } }
 
 // routes 按路径返回响应、网络失败，或挂起等测试手动放行；记录请求、跳转与提示调用。
-function installWx(routes = {}) {
+// chatFails 为真时模拟微信客服打不开（未接入、主体不一致、基础库过旧）。
+function installWx(routes = {}, { chatFails = false } = {}) {
   const calls = []
   const pending = []
   const modal = { confirm: true }
@@ -47,6 +48,10 @@ function installWx(routes = {}) {
     // 弹框替身：记录标题、内容与确认文字；默认模拟客人点确认，modal.confirm 设为 false 模拟点关闭。
     showModal(options) { calls.push(`modal:${options.title}|${options.content}|${options.confirmText}`); options.success({ confirm: modal.confirm }) },
     makePhoneCall(options) { calls.push(`call:${options.phoneNumber}`) },
+    openCustomerServiceChat(options) {
+      calls.push(`chat:${options.corpId}|${options.extInfo.url}`)
+      setImmediate(() => (chatFails ? options.fail({ errMsg: 'openCustomerServiceChat:fail' }) : options.success({})))
+    },
   }
   return { calls, pending, modal }
 }
@@ -170,6 +175,38 @@ test('详情页：下架显示 gone，不提供重试；加载成功设置标题
   assert.equal(page.data.status, 'ready')
   assert.deepEqual(page.data.room.photos, [`${API_BASE_URL}/api/miniprogram/rooms/101/photos/7`])
   assert.ok(calls.includes('title:山海大床房'))
+})
+
+const CHAT_CALL = 'chat:ww6412ad55e27f12dd|https://work.weixin.qq.com/kfid/kfc6727f14ed9ac0252'
+const HOME_WITH_STORE = { statusCode: 200, data: { store: STORE, banners: [] } }
+
+test('问管家直接打开微信客服：带企业 ID 与客服链接，打开成功时不读电话、不弹框', async () => {
+  const { openServiceChat } = require(path.join(CLIENT_ROOT, 'utils/service-chat.js'))
+  const { calls } = installWx({ '/api/miniprogram/home': HOME_WITH_STORE })
+  await openServiceChat()
+  assert.deepEqual(calls, [CHAT_CALL])
+})
+
+test('客服打不开时：有门店电话弹框确认后拨打清洗后的号码；没有电话或读取失败只提示', async () => {
+  const { openServiceChat } = require(path.join(CLIENT_ROOT, 'utils/service-chat.js'))
+  let { calls } = installWx({ '/api/miniprogram/home': HOME_WITH_STORE }, { chatFails: true })
+  await openServiceChat()
+  assert.deepEqual(calls, [CHAT_CALL, '/api/miniprogram/home', 'modal:暂时打不开在线客服|拨打门店电话 0571-1234 5678？|拨打', 'call:057112345678'])
+
+  for (const route of [HOME_EMPTY, { fail: true }]) {
+    ;({ calls } = installWx({ '/api/miniprogram/home': route }, { chatFails: true }))
+    await openServiceChat()
+    assert.deepEqual(calls, [CHAT_CALL, '/api/miniprogram/home', 'toast:暂时无法打开客服，请稍后再试'])
+  }
+})
+
+test('模板里绑定了 askHost 或用状态块问管家的页面，都在页面里定义了 askHost', () => {
+  // 页面少了处理函数时，微信只在控制台报错，客人点「问管家」毫无反应。
+  for (const page of ['home/index', 'services/index', 'services/category', 'rooms/detail', 'me/index', 'me/about']) {
+    const wxml = fs.readFileSync(path.join(CLIENT_ROOT, `pages/${page}.wxml`), 'utf8')
+    if (!/askHost|actionContact: true/.test(wxml)) continue
+    assert.equal(typeof loadPage(`pages/${page}.js`).askHost, 'function', page)
+  }
 })
 
 test('规格行跳过缺失项，三项都缺时为空串', () => {

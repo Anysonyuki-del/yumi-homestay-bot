@@ -1,6 +1,7 @@
 // 服务：两列知识分类卡片，点进分类看问答；卡片下方是联系管家（三标签 Spec F3，质感 Spec T5）。
 const { fetchGuide, loadPageData, discardPendingLoads } = require('../../utils/content')
 const { serviceCards } = require('../../utils/format')
+const { openServiceChat } = require('../../utils/service-chat')
 
 Page({
   data: {
@@ -27,7 +28,11 @@ Page({
   retry() {
     this.load()
   },
-  // 状态块按钮只剩出错时的重试；没有分类时的「问管家」是原生客服按钮，不经这里（客服按钮 Spec C1）。
+  // 问管家：直接打开微信客服 YuMi小管家，打不开时退回门店电话（直连客服 Spec K2）。
+  askHost() {
+    return openServiceChat()
+  },
+  // 状态块按钮只剩出错时的重试；没有分类时的「问管家」走 askHost，不经这里（直连客服 Spec K2）。
   onStateAction() {
     return this.retry()
   },

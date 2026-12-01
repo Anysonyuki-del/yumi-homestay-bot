@@ -3,13 +3,14 @@
 const { fetchHome, fetchRooms, loadPageData, discardPendingLoads } = require('../../utils/content')
 const { specLine } = require('../../utils/format')
 const { arrivalAction, openStoreMap, offerAddressCopy, ABOUT_PAGE } = require('../../utils/store-map')
+const { openServiceChat } = require('../../utils/service-chat')
 
 // 后台没填门店名时的品牌名，与 app.json 的默认导航栏标题一致（质感 Spec D3）。
 const BRAND_NAME = 'YuMi 民宿'
 
 // 快捷导航第一格随到店动作变化（到店体验 Spec A2），其余三格固定（快捷导航 Spec D1）。
 // unknown 表示门店资料还没取到（加载中或失败）：点了进关于页，由关于页自己加载和重试。
-// contact 为真的格子渲染成原生客服按钮，只能由客人点按钮打开会话，不经 openQuickNav（客服按钮 Spec C1）。
+// contact 为真的格子点击后走 askHost 直接打开微信客服，不经 openQuickNav（直连客服 Spec K2）。
 const ARRIVAL_ITEMS = {
   unknown: { key: 'map', label: '到店导航', icon: 'location' },
   map: { key: 'map', label: '到店导航', icon: 'location' },
@@ -86,7 +87,11 @@ Page({
   retryHome() {
     this.loadHome()
   },
-  // 状态块按钮只剩房间区出错时的重试，只重取房间；空列表时的「问管家」是原生客服按钮，不经这里（客服按钮 Spec C1）。
+  // 问管家：直接打开微信客服 YuMi小管家，打不开时退回门店电话（直连客服 Spec K2）。
+  askHost() {
+    return openServiceChat()
+  },
+  // 状态块按钮只剩房间区出错时的重试，只重取房间；空列表时的「问管家」走 askHost，不经这里（直连客服 Spec K2）。
   onStateAction() {
     return this.loadRooms()
   },

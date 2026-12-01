@@ -30,10 +30,10 @@
   </view>
 
   <!-- 快捷导航（首页二级菜单，快捷导航 Spec N1）：四格从首屏起就在，不等接口。
-       第一格随门店资料变化（到店体验 Spec A2）；contact 格是原生客服按钮，客服会话只能由客人点按钮直接打开（客服按钮 Spec C1）。 -->
+       第一格随门店资料变化（到店体验 Spec A2）；contact 格点击后直接打开微信客服（直连客服 Spec K2）。 -->
   <view class="quick-nav" aria-role="navigation" aria-label="快捷导航">
     <block wx:for="{{quickNav}}" wx:key="key">
-      <button wx:if="{{item.contact}}" class="contact-reset quick-nav__item" open-type="contact" session-from="home" hover-class="quick-nav__item--pressed" hover-stay-time="80" aria-label="{{item.label}}">
+      <button wx:if="{{item.contact}}" class="contact-reset quick-nav__item" bindtap="askHost" hover-class="quick-nav__item--pressed" hover-stay-time="80" aria-label="{{item.label}}">
         <view class="quick-nav__icon"><t-icon name="{{item.icon}}" size="44rpx" /></view>
         <text class="quick-nav__label">{{item.label}}</text>
       </button>
@@ -57,7 +57,7 @@
     </view>
   </view>
   <template wx:elif="{{roomsStatus === 'error'}}" is="state" data="{{title: '房间没有加载出来', body: roomsMessage, actionText: '重试', actionVariant: 'outline', compact: true}}" />
-  <template wx:elif="{{roomsStatus === 'empty'}}" is="state" data="{{title: '房间介绍正在准备', body: '想了解房型、床型或入住安排，可以直接问管家。', actionText: '问管家', actionIcon: 'chat', compact: true, actionContact: true, sessionFrom: 'home'}}" />
+  <template wx:elif="{{roomsStatus === 'empty'}}" is="state" data="{{title: '房间介绍正在准备', body: '想了解房型、床型或入住安排，可以直接问管家。', actionText: '问管家', actionIcon: 'chat', compact: true, actionContact: true}}" />
   <block wx:else>
     <!-- 有封面且没加载失败时用 4:3 大图卡片；没有封面或封面失效时改用紧凑卡片，房名和规格直接可见（到店体验 Spec R3）。 -->
     <view class="room pressable {{item.cover && !item.coverFailed ? '' : 'room--compact'}}" wx:for="{{rooms}}" wx:key="id" data-id="{{item.id}}" bindtap="openRoom" hover-class="is-pressed" hover-stay-time="80" aria-role="button" aria-label="查看{{item.name}}">
@@ -71,7 +71,7 @@
       <text wx:elif="{{item.coverFailed}}" class="room__photo-note">照片暂时没有加载出来</text>
     </view>
     <!-- 页尾联系管家条替代首页悬浮按钮，不再遮挡房间大图（快捷导航 Spec N2、D2）。 -->
-    <button class="contact-reset contact pressable" open-type="contact" session-from="home" hover-class="is-pressed" hover-stay-time="80" aria-label="联系管家">
+    <button class="contact-reset contact pressable" bindtap="askHost" hover-class="is-pressed" hover-stay-time="80" aria-label="联系管家">
       <view class="contact__text">
         <text class="contact__title">还有问题？直接问管家</text>
         <text class="contact__body">房型、入住安排都可以问。</text>

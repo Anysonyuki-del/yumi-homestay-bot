@@ -3,6 +3,7 @@
 const { fetchHome, loadPageData, discardPendingLoads } = require('../../utils/content')
 const { dialNumber } = require('../../utils/format')
 const { arrivalAction, openStoreMap, copyStoreAddress } = require('../../utils/store-map')
+const { openServiceChat } = require('../../utils/service-chat')
 
 Page({
   data: {
@@ -30,11 +31,15 @@ Page({
   retry() {
     this.load()
   },
-  // 状态块按钮只剩出错时的重试；没有门店信息时的「问管家」是原生客服按钮，不经这里（客服按钮 Spec C1）。
+  // 问管家：直接打开微信客服 YuMi小管家，打不开时退回门店电话（直连客服 Spec K2）。
+  askHost() {
+    return openServiceChat()
+  },
+  // 状态块按钮只剩出错时的重试；没有门店信息时的「问管家」走 askHost，不经这里（直连客服 Spec K2）。
   onStateAction() {
     this.retry()
   },
-  // 位置行：有坐标打开地图，只有地址时复制地址；ask 时那一行是原生客服按钮，不经这里。
+  // 位置行：有坐标打开地图，只有地址时复制地址；ask 时那一行走 askHost，不经这里。
   openArrival() {
     const { arrival, store } = this.data
     if (arrival === 'map') openStoreMap(store)

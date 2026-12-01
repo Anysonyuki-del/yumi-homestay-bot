@@ -1,6 +1,7 @@
 // 房间详情：照片轮播、基本信息、简介与设施；不显示价格房态，预订咨询转管家（Spec F5）。
 const { fetchRoom, loadPageData, discardPendingLoads } = require('../../utils/content')
 const { specLine } = require('../../utils/format')
+const { openServiceChat } = require('../../utils/service-chat')
 
 // 轮播项带读屏文字（到店体验 Spec R3）：TDesign 轮播只从对象项读取 ariaLabel，纯地址字符串读不出内容。
 // 放大预览仍用 room.photos 这份地址列表。
@@ -43,6 +44,10 @@ Page({
     const photos = this.data.room ? this.data.room.photos : []
     const current = photos[event.detail.index]
     if (current) wx.previewImage({ current, urls: photos })
+  },
+  // 问管家：直接打开微信客服 YuMi小管家，打不开时退回门店电话（直连客服 Spec K2）。
+  askHost() {
+    return openServiceChat()
   },
   // 状态块按钮：下架时回列表，出错时重试。
   onStateAction() {

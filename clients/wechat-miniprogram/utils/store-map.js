@@ -6,7 +6,7 @@ const COPY_FAILED = '复制没有成功，可在「关于本店」长按地址�
 
 // store 为 fetchHome 整理后的门店信息，可能为 null（后台没填）。
 // map：有成对坐标，打开微信地图（地址可空）；copy：只有文字地址，复制地址；
-// ask：坐标和地址都没有，由页面渲染原生客服按钮问管家怎么到店——即使还填了简介，简介也不能带客人到门口。
+// ask：坐标和地址都没有，由页面渲染问管家按钮，打开微信客服问怎么到店——即使还填了简介，简介也不能带客人到门口。
 function arrivalAction(store) {
   if (store && store.location) return 'map'
   if (store && store.address) return 'copy'

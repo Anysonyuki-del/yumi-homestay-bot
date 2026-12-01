@@ -1,6 +1,7 @@
 // 我的：微信登录与退出、联系管家、向管家查订单、关于本店（三标签 Spec F5，到店体验 Spec R4）。
 // 登录状态只经 utils/auth.js 读写；页面不接触 token，也不显示头像昵称。
 const { ensureLogin, restore, logout } = require('../../utils/auth')
+const { openServiceChat } = require('../../utils/service-chat')
 
 Page({
   data: {
@@ -67,6 +68,10 @@ Page({
       if (generation !== this.authGeneration) return
       this.setData({ authBusy: false, authMessage: error.message || '退出未完成，请重试' })
     }
+  },
+  // 问管家：直接打开微信客服 YuMi小管家，打不开时退回门店电话（直连客服 Spec K2）。
+  askHost() {
+    return openServiceChat()
   },
   openAbout() {
     wx.navigateTo({ url: '/pages/me/about' })

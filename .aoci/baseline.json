@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-05T09:00:05Z",
-  "updated_at": "2026-11-28T16:50:19Z",
+  "updated_at": "2026-12-01T22:46:24Z",
   "files": {
     ".codex/hooks.json": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "270cd0764a0c076a3f55c495ebf3c7cce37ccf6c09160a6cf95f982513b283f4",
-      "size": 419922,
-      "normalized_sha256": "270cd0764a0c076a3f55c495ebf3c7cce37ccf6c09160a6cf95f982513b283f4"
+      "sha256": "907c86a4f7a8aa3c532f59e33711694e642d62e1c95c0bc0c8b96e03514c62ef",
+      "size": 421349,
+      "normalized_sha256": "907c86a4f7a8aa3c532f59e33711694e642d62e1c95c0bc0c8b96e03514c62ef"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -155,9 +155,9 @@
     },
     "clients/wechat-miniprogram/app.wxss": {
       "role": "index",
-      "sha256": "8350445db17ea71a2832c39f677c679481795a13baecadf7c2408c9a790c6f60",
-      "size": 14240,
-      "normalized_sha256": "8350445db17ea71a2832c39f677c679481795a13baecadf7c2408c9a790c6f60"
+      "sha256": "064d6c30156b92ea24fb976b4399cef6283b1d8ddb583b2be246112e0f1c21e9",
+      "size": 14270,
+      "normalized_sha256": "064d6c30156b92ea24fb976b4399cef6283b1d8ddb583b2be246112e0f1c21e9"
     },
     "clients/wechat-miniprogram/package-lock.json": {
       "role": "index",
@@ -173,9 +173,9 @@
     },
     "clients/wechat-miniprogram/pages/home/index.js": {
       "role": "index",
-      "sha256": "1294d609123838a22efb694186313d38abe3414f2d50f416bee22734312f95d3",
-      "size": 5965,
-      "normalized_sha256": "1294d609123838a22efb694186313d38abe3414f2d50f416bee22734312f95d3"
+      "sha256": "6d887899ca49a40a8331aab916ac9674c1ab0b219137d5217785e5c77715008c",
+      "size": 6164,
+      "normalized_sha256": "6d887899ca49a40a8331aab916ac9674c1ab0b219137d5217785e5c77715008c"
     },
     "clients/wechat-miniprogram/pages/home/index.json": {
       "role": "index",
@@ -185,9 +185,9 @@
     },
     "clients/wechat-miniprogram/pages/home/index.wxml": {
       "role": "index",
-      "sha256": "6d7bf4af09f00df288dd5b1b529cabd0fb3c0c0e721cc4e13269a8e15d6aa990",
-      "size": 5976,
-      "normalized_sha256": "6d7bf4af09f00df288dd5b1b529cabd0fb3c0c0e721cc4e13269a8e15d6aa990"
+      "sha256": "9cafdd8b778290d7b64f06d0564aa335c9ed54943c9b06f64a1cc71eb62afce3",
+      "size": 5872,
+      "normalized_sha256": "9cafdd8b778290d7b64f06d0564aa335c9ed54943c9b06f64a1cc71eb62afce3"
     },
     "clients/wechat-miniprogram/pages/home/index.wxss": {
       "role": "index",
@@ -197,9 +197,9 @@
     },
     "clients/wechat-miniprogram/pages/me/about.js": {
       "role": "index",
-      "sha256": "a49337d5b28dae4af9495aabe8338ea7df1839c8a449e0a99b6ee186aec661fa",
-      "size": 1891,
-      "normalized_sha256": "a49337d5b28dae4af9495aabe8338ea7df1839c8a449e0a99b6ee186aec661fa"
+      "sha256": "707bfdbb5f0e83d7a1fafd43df92acfde818253ad0ed12aa45766c4a5d4d7bcb",
+      "size": 2101,
+      "normalized_sha256": "707bfdbb5f0e83d7a1fafd43df92acfde818253ad0ed12aa45766c4a5d4d7bcb"
     },
     "clients/wechat-miniprogram/pages/me/about.json": {
       "role": "index",
@@ -209,9 +209,9 @@
     },
     "clients/wechat-miniprogram/pages/me/about.wxml": {
       "role": "index",
-      "sha256": "91fd2c7157d66e09cacdd213ae7371bddbd024c411f259ebd14d4f680946a9bb",
-      "size": 2517,
-      "normalized_sha256": "91fd2c7157d66e09cacdd213ae7371bddbd024c411f259ebd14d4f680946a9bb"
+      "sha256": "af4bceb044e5cebb03dcc7914cf6a7d1c829d73f431da0b35f0f3eb4b6a1be25",
+      "size": 2472,
+      "normalized_sha256": "af4bceb044e5cebb03dcc7914cf6a7d1c829d73f431da0b35f0f3eb4b6a1be25"
     },
     "clients/wechat-miniprogram/pages/me/about.wxss": {
       "role": "index",
@@ -221,9 +221,9 @@
     },
     "clients/wechat-miniprogram/pages/me/index.js": {
       "role": "index",
-      "sha256": "d3f0b2ee4696977d6512e4ca908cfad28958162289db18c632e0bcd9d6408bb4",
-      "size": 3063,
-      "normalized_sha256": "d3f0b2ee4696977d6512e4ca908cfad28958162289db18c632e0bcd9d6408bb4"
+      "sha256": "eba3a939781780c99eb5f05a28b7f56a89d9bc950f2716e6a4026acbd53dfd8a",
+      "size": 3293,
+      "normalized_sha256": "eba3a939781780c99eb5f05a28b7f56a89d9bc950f2716e6a4026acbd53dfd8a"
     },
     "clients/wechat-miniprogram/pages/me/index.json": {
       "role": "index",
@@ -233,9 +233,9 @@
     },
     "clients/wechat-miniprogram/pages/me/index.wxml": {
       "role": "index",
-      "sha256": "724897a664e726ef873f78daaa7ee316938f60569205c4c3e7279d1c662ea058",
-      "size": 3309,
-      "normalized_sha256": "724897a664e726ef873f78daaa7ee316938f60569205c4c3e7279d1c662ea058"
+      "sha256": "1134d0bfa670d0614b60093b035de04b728c4c8a6d981eb25f5fb41c1fbc64d6",
+      "size": 3205,
+      "normalized_sha256": "1134d0bfa670d0614b60093b035de04b728c4c8a6d981eb25f5fb41c1fbc64d6"
     },
     "clients/wechat-miniprogram/pages/me/index.wxss": {
       "role": "index",
@@ -245,9 +245,9 @@
     },
     "clients/wechat-miniprogram/pages/rooms/detail.js": {
       "role": "index",
-      "sha256": "8a729e34f1e578ab0944190f50acb28d8325841a5a9ad7b3807d5ac7671fda7a",
-      "size": 1986,
-      "normalized_sha256": "8a729e34f1e578ab0944190f50acb28d8325841a5a9ad7b3807d5ac7671fda7a"
+      "sha256": "630b01ef8eb906fa77681236e16be7444b0a4a74e13c96fec04ac456ebe9b7d5",
+      "size": 2216,
+      "normalized_sha256": "630b01ef8eb906fa77681236e16be7444b0a4a74e13c96fec04ac456ebe9b7d5"
     },
     "clients/wechat-miniprogram/pages/rooms/detail.json": {
       "role": "index",
@@ -257,9 +257,9 @@
     },
     "clients/wechat-miniprogram/pages/rooms/detail.wxml": {
       "role": "index",
-      "sha256": "2a9d6f09394621a126e3dc286f4bf9f4a9758e5eab1bcc2fa96a4f4b8be9cf03",
-      "size": 2098,
-      "normalized_sha256": "2a9d6f09394621a126e3dc286f4bf9f4a9758e5eab1bcc2fa96a4f4b8be9cf03"
+      "sha256": "a8e83094d055dca0448b5fdddb4bb23ae6f9456fe8383e57c8c1502093d3e48d",
+      "size": 2077,
+      "normalized_sha256": "a8e83094d055dca0448b5fdddb4bb23ae6f9456fe8383e57c8c1502093d3e48d"
     },
     "clients/wechat-miniprogram/pages/rooms/detail.wxss": {
       "role": "index",
@@ -269,9 +269,9 @@
     },
     "clients/wechat-miniprogram/pages/services/category.js": {
       "role": "index",
-      "sha256": "b5c73d4003fff5f05873365cee4616ecfb0b7e2d9550a1f37a6263fc9a6cf79e",
-      "size": 1698,
-      "normalized_sha256": "b5c73d4003fff5f05873365cee4616ecfb0b7e2d9550a1f37a6263fc9a6cf79e"
+      "sha256": "41a746391fcb1e33ce6b72a3b36d6ff18f6df94f699c1d99ea66c32312f4ee15",
+      "size": 1928,
+      "normalized_sha256": "41a746391fcb1e33ce6b72a3b36d6ff18f6df94f699c1d99ea66c32312f4ee15"
     },
     "clients/wechat-miniprogram/pages/services/category.json": {
       "role": "index",
@@ -281,9 +281,9 @@
     },
     "clients/wechat-miniprogram/pages/services/category.wxml": {
       "role": "index",
-      "sha256": "60d5a8dedfc61e598ea51ac09a6a1da963b3d01a767be2bf866982a88813a2cb",
-      "size": 1256,
-      "normalized_sha256": "60d5a8dedfc61e598ea51ac09a6a1da963b3d01a767be2bf866982a88813a2cb"
+      "sha256": "e7fac68001427636cbf4438f6f84a969da697e2e1a9bdb74168171f5b6129f4b",
+      "size": 1231,
+      "normalized_sha256": "e7fac68001427636cbf4438f6f84a969da697e2e1a9bdb74168171f5b6129f4b"
     },
     "clients/wechat-miniprogram/pages/services/category.wxss": {
       "role": "index",
@@ -293,9 +293,9 @@
     },
     "clients/wechat-miniprogram/pages/services/index.js": {
       "role": "index",
-      "sha256": "03d90a48404087338d12b66b48cb83bcaa7c337f798ce041a70fb5f350123685",
-      "size": 1208,
-      "normalized_sha256": "03d90a48404087338d12b66b48cb83bcaa7c337f798ce041a70fb5f350123685"
+      "sha256": "a2dde9febce4e01c8b97fc3b93f716749db65aac5c154cba77eeb21ec142ebdd",
+      "size": 1428,
+      "normalized_sha256": "a2dde9febce4e01c8b97fc3b93f716749db65aac5c154cba77eeb21ec142ebdd"
     },
     "clients/wechat-miniprogram/pages/services/index.json": {
       "role": "index",
@@ -305,9 +305,9 @@
     },
     "clients/wechat-miniprogram/pages/services/index.wxml": {
       "role": "index",
-      "sha256": "f2ea4e9c968ac96dddb2ca3be4d4e2ada0bc52fa06cfe16c6454da7f11eafd9b",
-      "size": 2012,
-      "normalized_sha256": "f2ea4e9c968ac96dddb2ca3be4d4e2ada0bc52fa06cfe16c6454da7f11eafd9b"
+      "sha256": "23c8e09c9640a6a95c22d8e7503ba869baf7507ecc0111923f729477720f01d7",
+      "size": 1922,
+      "normalized_sha256": "23c8e09c9640a6a95c22d8e7503ba869baf7507ecc0111923f729477720f01d7"
     },
     "clients/wechat-miniprogram/pages/services/index.wxss": {
       "role": "index",
@@ -329,9 +329,9 @@
     },
     "clients/wechat-miniprogram/templates/state.wxml": {
       "role": "index",
-      "sha256": "eb4be2d24f5c8e4f822ded8f2bec696d48581f4e83657907d282cbf441642208",
-      "size": 1224,
-      "normalized_sha256": "eb4be2d24f5c8e4f822ded8f2bec696d48581f4e83657907d282cbf441642208"
+      "sha256": "41dd7644430bfdddc43d3ee606ffa91d0a92d1d39aed38ea948e6021bd14ee8a",
+      "size": 1164,
+      "normalized_sha256": "41dd7644430bfdddc43d3ee606ffa91d0a92d1d39aed38ea948e6021bd14ee8a"
     },
     "clients/wechat-miniprogram/theme.json": {
       "role": "index",
@@ -357,11 +357,17 @@
       "size": 1778,
       "normalized_sha256": "ab570d862f7fa04972d6ef3fc9d9a1509ce74b5b399be15b31279fab555635db"
     },
+    "clients/wechat-miniprogram/utils/service-chat.js": {
+      "role": "index",
+      "sha256": "371322b87c971445680fbd2d17947d9d43937a97180869ee0363083ecb6d4d7b",
+      "size": 2600,
+      "normalized_sha256": "371322b87c971445680fbd2d17947d9d43937a97180869ee0363083ecb6d4d7b"
+    },
     "clients/wechat-miniprogram/utils/store-map.js": {
       "role": "index",
-      "sha256": "1cf2695cb6e86a7846fcd125c1964b4e8522aa5ba4e77ed0208a130e56dee094",
-      "size": 2448,
-      "normalized_sha256": "1cf2695cb6e86a7846fcd125c1964b4e8522aa5ba4e77ed0208a130e56dee094"
+      "sha256": "bb3126d6aac0156e243edc94315e8a8264e74971f0626a39e24b84f609c7fc49",
+      "size": 2460,
+      "normalized_sha256": "bb3126d6aac0156e243edc94315e8a8264e74971f0626a39e24b84f609c7fc49"
     },
     "clients/yumi/rust-toolchain.toml": {
       "role": "index",
@@ -3378,6 +3384,12 @@
       "size": 49410,
       "normalized_sha256": "8b466e9150e6b009e017669b10b0cc282fc999730a19fbf73f4d79b3bda35246"
     },
+    "docs/specs/2026-12-02_miniprogram-direct-kf-spec.md": {
+      "role": "index",
+      "sha256": "c14834dc5631dcfa857110f5e3baa0ddfa9082f7a50ca39533abccdb0fa6c183",
+      "size": 8949,
+      "normalized_sha256": "c14834dc5631dcfa857110f5e3baa0ddfa9082f7a50ca39533abccdb0fa6c183"
+    },
     "docs/specs/assets/2026-09-16_room-timeline-mobile-proto.html": {
       "role": "index",
       "sha256": "b0b7f45a74ec72d11bb12fe57c2cdca37215df4aa1c5e68862f3ca50008ff5bd",
@@ -5368,9 +5380,9 @@
     },
     "tests/miniprogram/content.test.js": {
       "role": "observe",
-      "sha256": "0020f38eada5dc86be9352f95aaed75c61bb06bd17cbdac724c7ba158173f3b4",
-      "size": 39046,
-      "normalized_sha256": "0020f38eada5dc86be9352f95aaed75c61bb06bd17cbdac724c7ba158173f3b4"
+      "sha256": "467323a106f0c5b719d66229e854a97df6ddcffa4feefb4354da88849dac7848",
+      "size": 41324,
+      "normalized_sha256": "467323a106f0c5b719d66229e854a97df6ddcffa4feefb4354da88849dac7848"
     },
     "tests/plan_helpers.py": {
       "role": "observe",
