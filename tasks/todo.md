@@ -8,7 +8,8 @@
 - [x] 判别性测试（反序样本、双入口同序、跨页、合并搜索兼容）+ 相关测试 + 全量
 - [x] PostgreSQL 专项 `tests/integration/test_admin_list_ordering_postgresql.py` 与 L1 执行计划
 - [x] 1.79.3 版本号、`CHANGELOG.md`、`docs/releases/1.79.3.md`、AOCI 收尾
-- [ ] 用户授权后：提交、推送、部署，登录后台确认不再混乱
+- [x] 2026-12-02 用户授权后已提交 `6b90d47`、打标 `v1.79.3`、推送并部署（`DEPLOY_OK`，独立核对见发布记录）
+- [ ] 用户登录后台确认各列表不再混乱
 
 # 前端光学视觉重设计（2026-11-28，基于 c12ecc1 / 1.77.1）
 

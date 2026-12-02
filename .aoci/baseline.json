@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-05T09:00:05Z",
-  "updated_at": "2026-12-02T00:47:39Z",
+  "updated_at": "2026-12-02T01:00:01Z",
   "files": {
     ".codex/hooks.json": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "851f866516ebdd3997d1ad850e7f81aed17511ed1fa4617c2d9700b1242b867f",
-      "size": 428380,
-      "normalized_sha256": "851f866516ebdd3997d1ad850e7f81aed17511ed1fa4617c2d9700b1242b867f"
+      "sha256": "4368973eaeb61abbfc6552a40d6c25b128807ebcc8849f136b60f3ed54045cf2",
+      "size": 428427,
+      "normalized_sha256": "4368973eaeb61abbfc6552a40d6c25b128807ebcc8849f136b60f3ed54045cf2"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1562,9 +1562,9 @@
     },
     "docs/releases/1.79.3.md": {
       "role": "index",
-      "sha256": "7bb773844ae6f592448814ad58f7bd176b28fa61c954f639df9454fb58ff2936",
-      "size": 9674,
-      "normalized_sha256": "7bb773844ae6f592448814ad58f7bd176b28fa61c954f639df9454fb58ff2936"
+      "sha256": "c1e4430f8416cc82b41701b4260dacec8233a198486eb8fca485dee6af15b21b",
+      "size": 11650,
+      "normalized_sha256": "c1e4430f8416cc82b41701b4260dacec8233a198486eb8fca485dee6af15b21b"
     },
     "docs/releases/README.md": {
       "role": "index",
@@ -4924,9 +4924,9 @@
     },
     "tasks/todo.md": {
       "role": "index",
-      "sha256": "d7556f42b4144810a754ca7698c22deeba1289a3d41316fe51aed0f3a06b46e6",
-      "size": 168363,
-      "normalized_sha256": "d7556f42b4144810a754ca7698c22deeba1289a3d41316fe51aed0f3a06b46e6"
+      "sha256": "f2ed1cee36579c69be433a8fb0b282e7ef18fee23f0a6abc3369e11c416011f6",
+      "size": 168469,
+      "normalized_sha256": "f2ed1cee36579c69be433a8fb0b282e7ef18fee23f0a6abc3369e11c416011f6"
     },
     "tests/__init__.py": {
       "role": "observe",
