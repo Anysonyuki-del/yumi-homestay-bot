@@ -206,7 +206,7 @@ claude-design-analysis.md[SU4L]: F:保存Claude营销网站暖奶油、珊瑚与
 1.67.0.md[SV4T]: F:记录经典与暖色主题的偏好恢复、可访问性规范和上线后只读审查入口 | R:code:src/homestay_bot/static/theme.js,code:DESIGN.md | A:改动及依据,本地验证与发布门禁,风险与回滚,发布现场补录,登录页面与用户审查入口 | S:生产只验工作台、认证与诊断；其他页交互仅有本地回归。
 1.68.0.md[SV5T]: F:记录参考价币种与房间分组、摘要冲突草稿恢复及手机交互修复的发布和独立验收 | R:code:src/homestay_bot/integrations/hostex_client.py,code:src/homestay_bot/routes/customers.py,code:scripts/release/reply_gate.sh | A:改动及依据,本地验证与发布门禁,风险与回滚,候选提交与授权补录,部署与独立验收补录 | S:末节确认上线，开头准备态为历史；all门禁仅证明不退步，47个已知失败未修复，未验真实建单或收件。
 1.79.3.md[SV6T]: F:记录1.79.3员工后台工作列表排序的依据、逐文件改前改后、判别性与全量验证、隔离PostgreSQL专项与客户主列表执行计划实测、风险回滚及部署记录。 | R:code:docs/specs/2026-12-02_admin-list-ordering-spec.md,code:CHANGELOG.md,code:pyproject.toml | A:依据；改动清单；验证证据；执行计划表；风险与未覆盖；回滚；部署记录 | S:已提交打标v1.79.3并仅重建API部署，上线依据本地全量而非CI；合成数据2万客户主列表约0.43秒/页，未加迁移；生产规模与登录后台验收未做。
-1.80.0.md[SV6T]: F:记录1.80.0资料核实管理员手填答案入库的依据、逐文件改前改后、判别性与全量验证、PostgreSQL并发专项、风险与回滚。 | R:code:docs/specs/2026-12-02_referral-manual-answer-spec.md,code:CHANGELOG.md,code:pyproject.toml | A:依据；改动清单；验证证据；风险与未覆盖；回滚 | S:写成时本地完成、未提交未部署；新增30条用例改前全失败；旧草稿入库路径的空白答案与旧页回填两项缺陷在基线实际复现。
+1.80.0.md[SV6T]: F:记录1.80.0资料核实管理员手填答案入库的依据、逐文件改前改后、判别性与全量验证、PostgreSQL并发专项、风险、回滚与部署核对。 | R:code:docs/specs/2026-12-02_referral-manual-answer-spec.md,code:CHANGELOG.md,code:pyproject.toml | A:依据；改动清单；验证证据；风险与未覆盖；回滚；部署记录 | S:已提交310cf20打标v1.80.0并经临时克隆部署DEPLOY_OK；独立核对版本与容器正常；CI结果未作上线依据；后台手填验收待用户。新增30条用例改前全失败。
 README.md[SV5T]: F:规定逐版本发布记录的审计内容、更正与敏感信息边界，并汇总至1.65.0的历史部署状态 | R:code:CHANGELOG.md | A:发布记录内容要求,补写说明,版本部署汇总 | S:事实更正按日期追加不改原结论；补写未重测，来源缺数字不推断，不记录私密原文。
 1.68.1.md[SV4T]: F:记录Hallmark局部布局与经典指标格位修复随AOCI认知资产发布的依据、相关回归、CI、备份、仅API部署、独立核对及登录后页面验收。 | R:code:docs/specs/2026-10-04_hallmark-frontend-polish-spec.md,code:src/homestay_bot/static/app.css,code:tests/browser/test_admin_theme.py | A:改动及依据;本地验证与发布门禁;风险、未覆盖与回滚;发布现场与独立验收;登录后页面验收 | S:末节更正前文未验状态；仅模拟视口及经典主题，红绿为实施时证据。
 1.68.2.md[SV5S]: F:记录回复泛用化第一批（紧急豁免范围修复与门禁判定修正）的改动、Spec依据、红绿与全量验证、全量模型门禁、备份、仅API部署及独立核对。 | R:code:src/homestay_bot/services/emergency_service.py,code:src/homestay_bot/tools/reply_regression.py,code:docs/specs/2026-10-07_emergency-exemption-scope-spec.md | A:改动及依据;本地验证与发布门禁;风险、未覆盖与回滚;发布现场与独立验收补录 | S:末节确认上线；门禁口径变化后通过数不可与1.68.0直接比较；未做测试号收发。
@@ -815,7 +815,7 @@ jev_offline_eval.py[XA6L]: F:离线对照评测命令行工具：校验虚构样
 
 ===/Volumes/02/obsidian/tasks/===
 lessons.md[SQ6T]: F:收集尚未归并的发布验收、证据边界与客服泛化防回归教训，供后续确认并归入开发手册 | R:code:YuMi民宿AI开发经验与防回归手册.md | A:- | S:只收已有代码或测试依据的新教训；长期有效后归并唯一对应章节并删除本处正文，历史由Git保留
-todo.md[SW5L]: F:跟踪1.80.0资料核实手填答案、1.79.3员工后台列表排序、1.78.0光学视觉重设计、1.76.x前端重设计与审查修复、消息链与审计修复、JEV评测结项与既有工作单。 | R:code:docs/specs/2026-12-02_referral-manual-answer-spec.md,code:docs/releases/1.80.0.md,code:DESIGN.md | A:手填答案与列表排序清单；复核审查记录；双库及JEV运行记录；历次交付与待用户事项 | S:旧工作单记录当时状态；本地测试不代表生产发布。小程序上传由用户另行完成。手填答案本地完成，提交与部署待授权；列表排序已部署待后台确认。
+todo.md[SW5L]: F:跟踪1.80.0资料核实手填答案、1.79.3员工后台列表排序、1.78.0光学视觉重设计、1.76.x前端重设计与审查修复、消息链与审计修复、JEV评测结项与既有工作单。 | R:code:docs/specs/2026-12-02_referral-manual-answer-spec.md,code:docs/releases/1.80.0.md,code:DESIGN.md | A:手填答案与列表排序清单；复核审查记录；双库及JEV运行记录；历次交付与待用户事项 | S:旧工作单记录当时状态；本地测试不代表生产发布。小程序上传由用户另行完成。手填答案与列表排序均已部署，分别待用户后台手填一次与确认列表。
 
 ===/Volumes/02/obsidian/docs/reviews/2026-10-08-fix2-implementation-review-evidence/===
 coverage_probe.py[TB5S]: F:用成对问法离线复现ISO年份误作房号、房价词污染早餐与静态小句日期错用，并经过真实会话及事务发件箱输出最终正文。 | R:code:tests/unit/test_reply_fix2_items.py,code:tests/integration/test_knowledge_referrals.py | A:main；answer；show；PYTHONPATH=src:.:tests:tests/integration | S:退出0证明缺陷；日期用真实SQLite检索，模型及工具均合成；final入队不证明平台受理或收件。
