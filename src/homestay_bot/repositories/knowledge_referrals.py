@@ -161,12 +161,27 @@ class SQLAlchemyKnowledgeReferralRepository:
         return cast(KnowledgeReferral | None, await self._session.scalar(statement))
 
     async def list_recent(self, *, limit: int = 50, offset: int = 0) -> list[KnowledgeReferral]:
-        """后台列表：开放状态在前，其余按创建时间倒序。"""
+        """后台列表：开放在前；开放组内等人处理的在前、等得最久的在前；结束组按创建倒序。
+
+        开放组次序（Spec L9，用户裁决 D2）：已整理、没找到答案、整理失败（都在等管理员）
+        → 待处理 → 整理中（等模型写回）→ 建单时间升序 → 编号升序。结束组保持原来的
+        建单时间倒序。两组时间方向相反，所以开放组的时间和编号只在开放行上取值，
+        结束行为空并写死排在后面，再由倒序键给结束组排序。
+        """
+        is_open = KnowledgeReferral.status.in_(OPEN_STATUSES)
         rows = await self._session.scalars(
             select(KnowledgeReferral)
             .order_by(
-                case((KnowledgeReferral.status.in_(OPEN_STATUSES), 0), else_=1),
-                KnowledgeReferral.created_at.desc(), KnowledgeReferral.id.desc(),
+                case(
+                    (KnowledgeReferral.status.in_(DRAFT_RESULT_STATUSES), 0),
+                    (KnowledgeReferral.status == KnowledgeReferralStatus.PENDING, 1),
+                    (KnowledgeReferral.status == KnowledgeReferralStatus.DRAFTING, 2),
+                    else_=3,
+                ),
+                case((is_open, KnowledgeReferral.created_at), else_=None).asc().nullslast(),
+                case((is_open, KnowledgeReferral.id), else_=None).asc().nullslast(),
+                KnowledgeReferral.created_at.desc(),
+                KnowledgeReferral.id.desc(),
             )
             .offset(offset)
             .limit(limit)

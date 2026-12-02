@@ -89,6 +89,64 @@ PURGED_MARK_RETENTION_DAYS = 180
 KF_SESSION_END_JOB_TYPE = "wecom_kf_session_end"
 
 
+_TERMINAL_TASK_STATUSES = (
+    BusinessTaskStatus.COMPLETED,
+    BusinessTaskStatus.CANCELLED,
+    BusinessTaskStatus.EXPIRED,
+)
+# 同一服务日内的状态次序（Spec L3，用户裁决 D7）。管理员先看轮到自己调度的；
+# 执行人优先收尾：做了一半的、待检查（执行人仍可补清单、传照片、标记完成）在前，
+# 尚未开工的已分派在后。
+_ADMIN_SAME_DAY_ORDER = (
+    BusinessTaskStatus.PENDING_CONFIRMATION,
+    BusinessTaskStatus.PENDING_ASSIGNMENT,
+    BusinessTaskStatus.PENDING_INSPECTION,
+    BusinessTaskStatus.IN_PROGRESS,
+    BusinessTaskStatus.ASSIGNED,
+)
+_ASSIGNEE_SAME_DAY_ORDER = (
+    BusinessTaskStatus.IN_PROGRESS,
+    BusinessTaskStatus.PENDING_INSPECTION,
+    BusinessTaskStatus.ASSIGNED,
+    BusinessTaskStatus.PENDING_CONFIRMATION,
+    BusinessTaskStatus.PENDING_ASSIGNMENT,
+)
+
+
+def _task_list_order(
+    *,
+    archived: bool,
+    status: BusinessTaskStatus | None,
+    same_day_status_order: tuple[BusinessTaskStatus, ...],
+) -> tuple[Any, ...]:
+    """按视图选择任务列表排序（Spec L3–L5）。
+
+    - 归档视图（含同时筛了终态）：最近归档的在前；
+    - 未选归档、只筛终态：最近关闭的在前，再看更新时间；
+    - 其余（开放任务）：服务日升序、无日期最前（保持原有），同日按角色的状态次序。
+    状态优先级用条件式 case，映射式 case(value=列) 会让枚举列全部落进默认档。
+    """
+    if archived:
+        return (BusinessTask.archived_at.desc().nullslast(), BusinessTask.id.desc())
+    if status in _TERMINAL_TASK_STATUSES:
+        return (
+            BusinessTask.closed_at.desc().nullslast(),
+            BusinessTask.updated_at.desc(),
+            BusinessTask.id.desc(),
+        )
+    return (
+        BusinessTask.service_date.asc().nullsfirst(),
+        case(
+            *(
+                (BusinessTask.status == member, rank)
+                for rank, member in enumerate(same_day_status_order)
+            ),
+            else_=len(same_day_status_order),
+        ),
+        BusinessTask.id,
+    )
+
+
 def _accepted_by(details: object) -> str:
     """从接管审计里取接入的管家；没有接入时为空。"""
     return str(details.get("accepted_by") or "") if isinstance(details, dict) else ""
@@ -345,8 +403,11 @@ class SQLAlchemyOperationsRepository:
                 await self._session.scalars(
                     select(BusinessTask).where(*conditions)
                     .order_by(
-                        BusinessTask.service_date.asc().nullsfirst(),
-                        BusinessTask.id,
+                        *_task_list_order(
+                            archived=archived,
+                            status=status,
+                            same_day_status_order=_ADMIN_SAME_DAY_ORDER,
+                        )
                     )
                     .offset(offset)
                     .limit(limit)
@@ -395,8 +456,11 @@ class SQLAlchemyOperationsRepository:
                 await self._session.scalars(
                     select(BusinessTask).where(*conditions)
                     .order_by(
-                        BusinessTask.service_date.asc().nullsfirst(),
-                        BusinessTask.id,
+                        *_task_list_order(
+                            archived=False,
+                            status=status,
+                            same_day_status_order=_ASSIGNEE_SAME_DAY_ORDER,
+                        )
                     )
                     .offset(offset)
                     .limit(limit)

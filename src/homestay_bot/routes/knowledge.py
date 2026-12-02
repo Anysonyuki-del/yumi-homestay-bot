@@ -414,8 +414,17 @@ class KnowledgeAdminService:
             statement = statement.where(KnowledgeEntry.property_id.is_(None))
         elif cleaned_room.isdigit():
             statement = statement.where(KnowledgeEntry.property_id == int(cleaned_room))
+        # 启用在前 → 同分类挨在一起 → 最近改过的在前（Spec L7，用户裁决 D3）。
+        # 原来按编号即录入顺序，停用草稿和启用条目混排、同分类被插入时间打散。
         result = await self._session.scalars(
-            statement.order_by(KnowledgeEntry.id).offset(offset).limit(limit)
+            statement.order_by(
+                KnowledgeEntry.is_enabled.desc(),
+                KnowledgeEntry.category,
+                KnowledgeEntry.updated_at.desc(),
+                KnowledgeEntry.id,
+            )
+            .offset(offset)
+            .limit(limit)
         )
         return list(result.all())
 
@@ -993,7 +1002,13 @@ class KnowledgeAdminService:
         result = await self._session.scalars(
             select(KnowledgeCandidate)
             .where(KnowledgeCandidate.status == KnowledgeCandidateStatus.OPEN)
-            .order_by(KnowledgeCandidate.last_seen_at.desc(), KnowledgeCandidate.id.desc())
+            # 客人问得多的先审，再看最近出现；last_seen_at 可空，写死空值最后，
+            # 否则 PostgreSQL 降序会把空值排到最前、与 SQLite 不一致（Spec L8）。
+            .order_by(
+                KnowledgeCandidate.total_occurrences.desc(),
+                KnowledgeCandidate.last_seen_at.desc().nullslast(),
+                KnowledgeCandidate.id.desc(),
+            )
             .offset(offset)
             .limit(limit)
         )

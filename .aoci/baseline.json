@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-05T09:00:05Z",
-  "updated_at": "2026-12-01T22:53:17Z",
+  "updated_at": "2026-12-02T00:47:39Z",
   "files": {
     ".codex/hooks.json": {
       "role": "index",
@@ -77,9 +77,9 @@
     },
     "CHANGELOG.md": {
       "role": "index",
-      "sha256": "3b914024dc1da1f2b6498fbdf49ad78d705c726900937f196d5ccfd3c9927ae5",
-      "size": 217928,
-      "normalized_sha256": "3b914024dc1da1f2b6498fbdf49ad78d705c726900937f196d5ccfd3c9927ae5"
+      "sha256": "06c80fa6c9b171b5de30ec8464ec01f9cbd27a124d7385e3d40b819e9d44def4",
+      "size": 219569,
+      "normalized_sha256": "06c80fa6c9b171b5de30ec8464ec01f9cbd27a124d7385e3d40b819e9d44def4"
     },
     "DESIGN.md": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "27a545828045a879295824eb9a2e80f5ebf8c4ce24d47bd5ead5fb1a812026e2",
-      "size": 421417,
-      "normalized_sha256": "27a545828045a879295824eb9a2e80f5ebf8c4ce24d47bd5ead5fb1a812026e2"
+      "sha256": "851f866516ebdd3997d1ad850e7f81aed17511ed1fa4617c2d9700b1242b867f",
+      "size": 428380,
+      "normalized_sha256": "851f866516ebdd3997d1ad850e7f81aed17511ed1fa4617c2d9700b1242b867f"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1560,6 +1560,12 @@
       "size": 8008,
       "normalized_sha256": "d10616dd2ee1c8dfa55272aac98ce9eb0bbedb1e44414d2d2170220001cebdaf"
     },
+    "docs/releases/1.79.3.md": {
+      "role": "index",
+      "sha256": "7bb773844ae6f592448814ad58f7bd176b28fa61c954f639df9454fb58ff2936",
+      "size": 9674,
+      "normalized_sha256": "7bb773844ae6f592448814ad58f7bd176b28fa61c954f639df9454fb58ff2936"
+    },
     "docs/releases/README.md": {
       "role": "index",
       "sha256": "9ef6fc75da08b16a08d6b5da21b4e55bc035de31d54c1280d3f4e418acd9e7a9",
@@ -2940,6 +2946,42 @@
       "size": 4421,
       "normalized_sha256": "e8a07711da2574b5fb1d5ecdb94cca6db3ca61f4e735819302aae4da60d81170"
     },
+    "docs/reviews/2026-12-02_claude-to-codex-admin-list-ordering-spec-review-handoff.md": {
+      "role": "index",
+      "sha256": "a2191b8f1c4fcd3d53d1b84153f85284ffb243a13991bebeb6fb2ababb1a0d73",
+      "size": 8876,
+      "normalized_sha256": "a2191b8f1c4fcd3d53d1b84153f85284ffb243a13991bebeb6fb2ababb1a0d73"
+    },
+    "docs/reviews/2026-12-02_claude-to-codex-admin-list-ordering-spec-second-review-handoff.md": {
+      "role": "index",
+      "sha256": "fc28807942d725edb4b881566f89ec06f05a9e40265ac9158952f625330e48b1",
+      "size": 9029,
+      "normalized_sha256": "fc28807942d725edb4b881566f89ec06f05a9e40265ac9158952f625330e48b1"
+    },
+    "docs/reviews/2026-12-02_claude-to-codex-admin-list-ordering-spec-second-review-reply.md": {
+      "role": "index",
+      "sha256": "67df49c619ca368b6f84722dba5106431e5f3bf765dfda477b499257f93b032d",
+      "size": 2874,
+      "normalized_sha256": "67df49c619ca368b6f84722dba5106431e5f3bf765dfda477b499257f93b032d"
+    },
+    "docs/reviews/2026-12-02_codex-to-claude-admin-list-ordering-spec-review.md": {
+      "role": "index",
+      "sha256": "450512473a9b99dec190ac1317ef42253539143b82058d27005b6ba5defd6496",
+      "size": 8269,
+      "normalized_sha256": "450512473a9b99dec190ac1317ef42253539143b82058d27005b6ba5defd6496"
+    },
+    "docs/reviews/2026-12-02_codex-to-claude-admin-list-ordering-spec-second-review.md": {
+      "role": "index",
+      "sha256": "8b6481adfaaecb1330279e1805aabf9baa1dff74dfecdd153a2d0a79411e572a",
+      "size": 9112,
+      "normalized_sha256": "8b6481adfaaecb1330279e1805aabf9baa1dff74dfecdd153a2d0a79411e572a"
+    },
+    "docs/reviews/2026-12-02_codex-to-claude-admin-list-ordering-spec-third-review.md": {
+      "role": "index",
+      "sha256": "3edf87755e2101fa6c40344b26fbd839186305e7428510bf232fa4ef881e95d9",
+      "size": 4809,
+      "normalized_sha256": "3edf87755e2101fa6c40344b26fbd839186305e7428510bf232fa4ef881e95d9"
+    },
     "docs/reviews/README.md": {
       "role": "index",
       "sha256": "d96d580ee164882923732a72303403f387b087615d701f08ccf1e53ec6a477ba",
@@ -3384,6 +3426,12 @@
       "size": 49410,
       "normalized_sha256": "8b466e9150e6b009e017669b10b0cc282fc999730a19fbf73f4d79b3bda35246"
     },
+    "docs/specs/2026-12-02_admin-list-ordering-spec.md": {
+      "role": "index",
+      "sha256": "b12e89b40dfb09dc693db79918659f80326df732de71a5b4e537cc9935ee3615",
+      "size": 28102,
+      "normalized_sha256": "b12e89b40dfb09dc693db79918659f80326df732de71a5b4e537cc9935ee3615"
+    },
     "docs/specs/2026-12-02_miniprogram-direct-kf-spec.md": {
       "role": "index",
       "sha256": "c596d3028d4c7d9677e919c643e0e9e6033569be32aa6ea9ffbfc5d9c67d86da",
@@ -3694,9 +3742,9 @@
     },
     "pyproject.toml": {
       "role": "index",
-      "sha256": "ed0c2507fdc1c3c2e0f4520a5ed0691f393e74738de2b622d25a30233360ab63",
+      "sha256": "e33a3b3f46c91d8d1033fc048bc01f2b158b61407a7cfe40c920120fe020656c",
       "size": 1284,
-      "normalized_sha256": "ed0c2507fdc1c3c2e0f4520a5ed0691f393e74738de2b622d25a30233360ab63"
+      "normalized_sha256": "e33a3b3f46c91d8d1033fc048bc01f2b158b61407a7cfe40c920120fe020656c"
     },
     "requirements.lock": {
       "role": "index",
@@ -3718,9 +3766,9 @@
     },
     "src/homestay_bot/application.py": {
       "role": "index",
-      "sha256": "35f638470150787e77b5860b3bb9397b583e9135ae89ab3154b403fb894680d4",
-      "size": 242825,
-      "normalized_sha256": "35f638470150787e77b5860b3bb9397b583e9135ae89ab3154b403fb894680d4"
+      "sha256": "4cd9fcb8f82885109616987e4b3b371fd45d841b7a68a9183c24b6ff1af91e42",
+      "size": 242943,
+      "normalized_sha256": "4cd9fcb8f82885109616987e4b3b371fd45d841b7a68a9183c24b6ff1af91e42"
     },
     "src/homestay_bot/config.py": {
       "role": "index",
@@ -3928,9 +3976,9 @@
     },
     "src/homestay_bot/repositories/admin_operations.py": {
       "role": "index",
-      "sha256": "b7cebe0595a84a905e7fe872454aff8ef2aac729c77b8dde1d1b3b43866cea70",
-      "size": 13436,
-      "normalized_sha256": "b7cebe0595a84a905e7fe872454aff8ef2aac729c77b8dde1d1b3b43866cea70"
+      "sha256": "e2c4dd9455b8a4e67b1d49a1769aa44519f7cabe9e2cc9d49b0c8166258ee7ab",
+      "size": 15236,
+      "normalized_sha256": "e2c4dd9455b8a4e67b1d49a1769aa44519f7cabe9e2cc9d49b0c8166258ee7ab"
     },
     "src/homestay_bot/repositories/approvals.py": {
       "role": "index",
@@ -3940,9 +3988,9 @@
     },
     "src/homestay_bot/repositories/complaints.py": {
       "role": "index",
-      "sha256": "69b7c5d4d2b1c447f7d1773f0a84d0f3eefca00b06d5d243ec4b4f789cbd6269",
-      "size": 16557,
-      "normalized_sha256": "69b7c5d4d2b1c447f7d1773f0a84d0f3eefca00b06d5d243ec4b4f789cbd6269"
+      "sha256": "b2296f81b6b08a070949e171a0d940dda25f641a530ca09afe73501e983f4e6b",
+      "size": 18875,
+      "normalized_sha256": "b2296f81b6b08a070949e171a0d940dda25f641a530ca09afe73501e983f4e6b"
     },
     "src/homestay_bot/repositories/context.py": {
       "role": "index",
@@ -3964,9 +4012,9 @@
     },
     "src/homestay_bot/repositories/customers.py": {
       "role": "index",
-      "sha256": "f36fdd8338928258b157a08f355d603951b85e8c65dd644f2c7299a0af9c454c",
-      "size": 79632,
-      "normalized_sha256": "f36fdd8338928258b157a08f355d603951b85e8c65dd644f2c7299a0af9c454c"
+      "sha256": "71715a3d2a9fb9816467d89759fb2f4005862159d88ebf29c382e4be406270c6",
+      "size": 83820,
+      "normalized_sha256": "71715a3d2a9fb9816467d89759fb2f4005862159d88ebf29c382e4be406270c6"
     },
     "src/homestay_bot/repositories/employees.py": {
       "role": "index",
@@ -3994,9 +4042,9 @@
     },
     "src/homestay_bot/repositories/knowledge_referrals.py": {
       "role": "index",
-      "sha256": "50447e61af478be4a98f53992535d81f3b03ec4ab4b9de342c21ce2bc963939c",
-      "size": 12863,
-      "normalized_sha256": "50447e61af478be4a98f53992535d81f3b03ec4ab4b9de342c21ce2bc963939c"
+      "sha256": "e12cf717fc54ec7cf07de567c74d7de5b5bca5ede10f99b7ee25b4931755f44c",
+      "size": 13868,
+      "normalized_sha256": "e12cf717fc54ec7cf07de567c74d7de5b5bca5ede10f99b7ee25b4931755f44c"
     },
     "src/homestay_bot/repositories/lifecycle_reminders.py": {
       "role": "index",
@@ -4012,9 +4060,9 @@
     },
     "src/homestay_bot/repositories/operations.py": {
       "role": "index",
-      "sha256": "fb358c59cb96b301448333b4b5e9fd8aa2bca0249177194fb43a2a247f5f2486",
-      "size": 80570,
-      "normalized_sha256": "fb358c59cb96b301448333b4b5e9fd8aa2bca0249177194fb43a2a247f5f2486"
+      "sha256": "ad26cb8db4b83dc8f93f50a138e3f732b90b1f2a6d25ca58875aa4f2852d95fb",
+      "size": 82919,
+      "normalized_sha256": "ad26cb8db4b83dc8f93f50a138e3f732b90b1f2a6d25ca58875aa4f2852d95fb"
     },
     "src/homestay_bot/repositories/retention.py": {
       "role": "index",
@@ -4072,9 +4120,9 @@
     },
     "src/homestay_bot/routes/customers.py": {
       "role": "index",
-      "sha256": "98d586e52ca0d4167ae75adca81a356bce8c5145275de62d09e1053cfcdee4c1",
-      "size": 25648,
-      "normalized_sha256": "98d586e52ca0d4167ae75adca81a356bce8c5145275de62d09e1053cfcdee4c1"
+      "sha256": "b737a8daf1f39e642fddd7783125aa932340a864bacce6a2a4f1def7149bd94b",
+      "size": 25859,
+      "normalized_sha256": "b737a8daf1f39e642fddd7783125aa932340a864bacce6a2a4f1def7149bd94b"
     },
     "src/homestay_bot/routes/employee_auth.py": {
       "role": "index",
@@ -4096,9 +4144,9 @@
     },
     "src/homestay_bot/routes/knowledge.py": {
       "role": "index",
-      "sha256": "7417b6824519d5863bbcd38cb83fcf7d1540297676d022d8b39ef9d22ed4d15e",
-      "size": 102624,
-      "normalized_sha256": "7417b6824519d5863bbcd38cb83fcf7d1540297676d022d8b39ef9d22ed4d15e"
+      "sha256": "553493dd4c55b19007afe1d0ee81b36b6924b8cb3ae83ba4342d604de8b037aa",
+      "size": 103372,
+      "normalized_sha256": "553493dd4c55b19007afe1d0ee81b36b6924b8cb3ae83ba4342d604de8b037aa"
     },
     "src/homestay_bot/routes/knowledge_referrals.py": {
       "role": "index",
@@ -4204,9 +4252,9 @@
     },
     "src/homestay_bot/services/admin_operations_service.py": {
       "role": "index",
-      "sha256": "a3025f3d0ca0cf06d6dc2bfe8b965d6e492e5cd7b6e2005c4d60e9dca174dd2e",
-      "size": 49641,
-      "normalized_sha256": "a3025f3d0ca0cf06d6dc2bfe8b965d6e492e5cd7b6e2005c4d60e9dca174dd2e"
+      "sha256": "d225186a27136a5d4ad185f2209095b7ea83e1d0d6c920d073868bc187cd1722",
+      "size": 51594,
+      "normalized_sha256": "d225186a27136a5d4ad185f2209095b7ea83e1d0d6c920d073868bc187cd1722"
     },
     "src/homestay_bot/services/admin_passwords.py": {
       "role": "index",
@@ -4222,9 +4270,9 @@
     },
     "src/homestay_bot/services/approval_page_service.py": {
       "role": "index",
-      "sha256": "7d4c52bc18ec68e9fe10b78648f6964f6ba6d7ee75d9c0e350fb363657f023a6",
-      "size": 23922,
-      "normalized_sha256": "7d4c52bc18ec68e9fe10b78648f6964f6ba6d7ee75d9c0e350fb363657f023a6"
+      "sha256": "8ae161726711fb11e7fa75740f669d135f3c313f8a34000e2a7c9bd0ce0238e3",
+      "size": 24710,
+      "normalized_sha256": "8ae161726711fb11e7fa75740f669d135f3c313f8a34000e2a7c9bd0ce0238e3"
     },
     "src/homestay_bot/services/approval_sensitive_data.py": {
       "role": "index",
@@ -4294,9 +4342,9 @@
     },
     "src/homestay_bot/services/customer_admin_service.py": {
       "role": "index",
-      "sha256": "c4e81078e7aa23aa9452fddbc16d22bdb6dbe58785668a0fe04af070e76d4ebc",
-      "size": 30529,
-      "normalized_sha256": "c4e81078e7aa23aa9452fddbc16d22bdb6dbe58785668a0fe04af070e76d4ebc"
+      "sha256": "365a27f1dc09e5039a463a0a9ca58ee83990497f83e1b927676132078f1a3042",
+      "size": 30816,
+      "normalized_sha256": "365a27f1dc09e5039a463a0a9ca58ee83990497f83e1b927676132078f1a3042"
     },
     "src/homestay_bot/services/customer_errors.py": {
       "role": "index",
@@ -4486,9 +4534,9 @@
     },
     "src/homestay_bot/services/property_admin_service.py": {
       "role": "index",
-      "sha256": "9ce3f4c5e40d39d4e849ad7f371f5a8806f09cff7b78eaa24670e26383b85689",
-      "size": 18159,
-      "normalized_sha256": "9ce3f4c5e40d39d4e849ad7f371f5a8806f09cff7b78eaa24670e26383b85689"
+      "sha256": "d3f262a82678bbc6fdbf8e3a5f65a70f7421af796314933d2bec6d9dec401ac0",
+      "size": 18379,
+      "normalized_sha256": "d3f262a82678bbc6fdbf8e3a5f65a70f7421af796314933d2bec6d9dec401ac0"
     },
     "src/homestay_bot/services/reply_plan.py": {
       "role": "index",
@@ -4876,9 +4924,9 @@
     },
     "tasks/todo.md": {
       "role": "index",
-      "sha256": "2b2494972be78b284e60228e8c99b9951106e41146d62f0db3b4ff65fc592013",
-      "size": 167377,
-      "normalized_sha256": "2b2494972be78b284e60228e8c99b9951106e41146d62f0db3b4ff65fc592013"
+      "sha256": "d7556f42b4144810a754ca7698c22deeba1289a3d41316fe51aed0f3a06b46e6",
+      "size": 168363,
+      "normalized_sha256": "d7556f42b4144810a754ca7698c22deeba1289a3d41316fe51aed0f3a06b46e6"
     },
     "tests/__init__.py": {
       "role": "observe",
@@ -5012,6 +5060,24 @@
       "size": 7652,
       "normalized_sha256": "ea019b832dbe15db088534c5162a9c90514284f8eade8bcf398cc42e33a0fbfb"
     },
+    "tests/integration/test_admin_list_ordering.py": {
+      "role": "observe",
+      "sha256": "277310467084638d968201dca21ce10d319efa0dd1ed40e709d2d23324257ca1",
+      "size": 35605,
+      "normalized_sha256": "277310467084638d968201dca21ce10d319efa0dd1ed40e709d2d23324257ca1"
+    },
+    "tests/integration/test_admin_list_ordering_postgresql.py": {
+      "role": "observe",
+      "sha256": "1407dc5405b2f10f8201eeb886b9180dad108f913cf4a5e03c09dc1a51d4362f",
+      "size": 2140,
+      "normalized_sha256": "1407dc5405b2f10f8201eeb886b9180dad108f913cf4a5e03c09dc1a51d4362f"
+    },
+    "tests/integration/test_admin_list_ordering_routes.py": {
+      "role": "observe",
+      "sha256": "26d6dcaa1a68b2292a9c0c95afee210dd64b9db84b2f254b9147600a47b98dec",
+      "size": 7496,
+      "normalized_sha256": "26d6dcaa1a68b2292a9c0c95afee210dd64b9db84b2f254b9147600a47b98dec"
+    },
     "tests/integration/test_admin_unavailable.py": {
       "role": "observe",
       "sha256": "5e9384a66da37e372c54e0bbf97fb8bdb940f8cbe5c80b7712f60248a90c256d",
@@ -5116,9 +5182,9 @@
     },
     "tests/integration/test_customer_routes.py": {
       "role": "observe",
-      "sha256": "9ea65e44885b8e9dcb2ae97197bdd39323f72cddfbc94cdfcd24c883825a7850",
-      "size": 46088,
-      "normalized_sha256": "9ea65e44885b8e9dcb2ae97197bdd39323f72cddfbc94cdfcd24c883825a7850"
+      "sha256": "655ff82737bf2ee9d7dd230208bb0243e7cd962d5fe69faa00a07dcb55b9d443",
+      "size": 46464,
+      "normalized_sha256": "655ff82737bf2ee9d7dd230208bb0243e7cd962d5fe69faa00a07dcb55b9d443"
     },
     "tests/integration/test_emergency_follow_up.py": {
       "role": "observe",
@@ -5536,9 +5602,9 @@
     },
     "tests/unit/test_customer_admin_service.py": {
       "role": "observe",
-      "sha256": "643aadb5b149373f0dd8bf99e67cca5706d29aa5d061b71649844db5d1432d54",
-      "size": 24045,
-      "normalized_sha256": "643aadb5b149373f0dd8bf99e67cca5706d29aa5d061b71649844db5d1432d54"
+      "sha256": "bd2ff9f119c08c44f6f126da8e65d80c2b8cd53503f112a45c2501fcb5f98342",
+      "size": 24269,
+      "normalized_sha256": "bd2ff9f119c08c44f6f126da8e65d80c2b8cd53503f112a45c2501fcb5f98342"
     },
     "tests/unit/test_customer_memory_policy.py": {
       "role": "observe",

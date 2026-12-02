@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Protocol
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -262,7 +262,12 @@ class ApprovalPageService:
     async def list_pending(
         self, *, offset: int, limit: int
     ) -> list[ApprovalPageView]:
-        """按稳定顺序分页返回需要员工关注的审批单。"""
+        """按工作优先级分页返回需要员工关注的审批单（Spec L6）。
+
+        需复核、冲突要人判断，排最前；普通待审批其次；创建中正在向渠道下单，放最后
+        （超过 CREATING_STALE_AFTER 会被 worker 转入需复核，自然回到第一组）。
+        同组内入住日期越近越靠前，同一天先提交的先审。
+        """
         statement = (
             select(BookingApproval)
             .where(
@@ -275,7 +280,21 @@ class ApprovalPageService:
                     }
                 )
             )
-            .order_by(BookingApproval.created_at.desc(), BookingApproval.id.desc())
+            .order_by(
+                case(
+                    (
+                        BookingApproval.status.in_(
+                            (ApprovalStatus.NEEDS_REVIEW, ApprovalStatus.CONFLICT)
+                        ),
+                        0,
+                    ),
+                    (BookingApproval.status == ApprovalStatus.PENDING, 1),
+                    else_=2,
+                ),
+                BookingApproval.check_in_date,
+                BookingApproval.created_at,
+                BookingApproval.id,
+            )
             .offset(offset)
             .limit(limit)
         )

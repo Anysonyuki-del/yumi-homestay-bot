@@ -53,8 +53,11 @@ class CustomerAdminRepositoryStub:
         self.sync_completed: list[int] = []
         self.latest_stay_note_calls: list[tuple[list[int], date]] = []
 
-    async def list_customers(self, query, *, offset: int, limit: int):
-        """返回固定客户列表。"""
+    async def list_customers(
+        self, query, *, offset: int, limit: int, prioritized: bool = False
+    ):
+        """返回固定客户列表，并记录是否请求主列表的工作优先级排序。"""
+        self.prioritized_calls = [*getattr(self, "prioritized_calls", []), prioritized]
         return [self.customer][offset : offset + limit]
 
     async def customer_detail(self, customer_id):
@@ -252,7 +255,7 @@ async def test_list_loads_latest_stay_notes_in_one_batch() -> None:
         note="人工备注二",
     )
 
-    async def list_two_customers(query, *, offset, limit):
+    async def list_two_customers(query, *, offset, limit, prioritized=False):
         """返回两个客户，验证服务不会逐客查询订单。"""
         return [repository.customer, second_customer]
 
@@ -295,7 +298,7 @@ async def test_list_accepts_operational_filters_and_returns_safe_facts() -> None
     repository = CustomerAdminRepositoryStub(cipher)
     captured: list[object] = []
 
-    async def filtered_customers(filters, *, offset, limit):
+    async def filtered_customers(filters, *, offset, limit, prioritized=False):
         """记录结构化筛选并返回一位客户。"""
         captured.append(filters)
         return [repository.customer]

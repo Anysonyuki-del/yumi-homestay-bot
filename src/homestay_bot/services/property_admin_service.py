@@ -112,7 +112,12 @@ class PropertyAdminService:
                         RoomOperationalState,
                         RoomOperationalState.property_id == PropertyProfile.id,
                     )
-                    .order_by(PropertyProfile.title, PropertyProfile.id)
+                    # 在用房源在前，停用的沉底，再按房名（Spec L11）。
+                    .order_by(
+                        PropertyProfile.is_active.desc(),
+                        PropertyProfile.title,
+                        PropertyProfile.id,
+                    )
                 )
             ).all()
         )

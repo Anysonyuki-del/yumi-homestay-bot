@@ -2,7 +2,7 @@ import re
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +52,50 @@ _ANALYSIS_PENDING_STATUSES = frozenset(
 _DELIVERY_PENDING_STATUSES = frozenset({_S.SEND_QUEUED, _S.DELIVERY_FAILED})
 
 
+# 客诉工作排序（Spec L2，用户裁决 D5、D6）。投诉处理页在数据库里排，「待我关注」在
+# Python 里排，两处共用下面这组常量与规则，避免同一批客诉在两个入口顺序相反。
+# 第 0 组：员工现在就能处理；第 1 组：等系统重新分析；第 2 组：已排队等 worker 发送。
+# 投递失败不按出站任务细分：自动重试期间按钮会被禁用，这是已知上限（Spec L2）。
+_WORK_GROUP_NOW = frozenset(
+    {_S.DELIVERY_FAILED, _S.ANALYSIS_FAILED, _S.READY_FOR_REVIEW, _S.EDITING}
+)
+_WORK_GROUP_WAITING_ANALYSIS = frozenset({_S.PENDING_ANALYSIS, _S.RETURNED})
+_FAILED_STATUSES = frozenset({_S.DELIVERY_FAILED, _S.ANALYSIS_FAILED})
+
+
+def complaint_work_rank(status: ComplaintReviewStatus, risk_level: str) -> tuple[int, int, int]:
+    """返回客诉的业务优先级（越小越靠前）：处理组 → 风险 → 失败类在前。
+
+    风险：严重 0、高 1、一般 2；「待核实」（分类给出的未知取值）与高同档（D6），
+    不压过已确认的严重。风险排在失败类之前（D5）：严重待复核先于一般投递失败。
+    """
+    group = 0 if status in _WORK_GROUP_NOW else 1 if status in _WORK_GROUP_WAITING_ANALYSIS else 2
+    risk = {"critical": 0, "normal": 2}.get(risk_level, 1)
+    return group, risk, 0 if status in _FAILED_STATUSES else 1
+
+
+def _complaint_work_order() -> tuple[Any, ...]:
+    """complaint_work_rank 的 SQL 版本，供分页列表在数据库层排序。
+
+    枚举列必须写成条件式 case（列 == 成员 / 列.in_），映射式 case(value=列) 会让
+    所有行落进默认档（Spec R0，Codex R5 复现）。
+    """
+    status = ComplaintReview.status
+    return (
+        case(
+            (status.in_(_WORK_GROUP_NOW), 0),
+            (status.in_(_WORK_GROUP_WAITING_ANALYSIS), 1),
+            else_=2,
+        ),
+        case(
+            (ComplaintReview.risk_level == "critical", 0),
+            (ComplaintReview.risk_level == "normal", 2),
+            else_=1,
+        ),
+        case((status.in_(_FAILED_STATUSES), 0), else_=1),
+    )
+
+
 def _sanitize_text(value: str) -> str:
     """遮盖常见联系方式和长数字，避免分析结果复制敏感信息。"""
     value = re.sub(r"(?<!\d)\d{11}(?!\d)", "[手机号已脱敏]", value)
@@ -93,7 +137,10 @@ class SQLAlchemyComplaintRepository:
         return await self._session.get(ComplaintReview, review_id)
 
     async def list_open(self, *, offset: int, limit: int) -> list[ComplaintReview]:
-        """按最近更新时间分页返回尚未结束的客诉复核。"""
+        """按工作优先级分页返回尚未结束的客诉复核。
+
+        处理组 → 风险 → 失败类 → 建单时间升序（等得最久在前，D2）→ 编号。
+        """
         statement = (
             select(ComplaintReview)
             .where(
@@ -104,7 +151,11 @@ class SQLAlchemyComplaintRepository:
                     )
                 )
             )
-            .order_by(ComplaintReview.updated_at.desc(), ComplaintReview.id.desc())
+            .order_by(
+                *_complaint_work_order(),
+                ComplaintReview.created_at,
+                ComplaintReview.id,
+            )
             .offset(offset)
             .limit(limit)
         )

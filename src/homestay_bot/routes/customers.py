@@ -53,8 +53,9 @@ class CustomerAdminServicePort(Protocol):
         *,
         offset: int,
         limit: int,
+        prioritized: bool = False,
     ) -> list[Any]:
-        """按分页边界返回脱敏客户卡片。"""
+        """按分页边界返回脱敏客户卡片；prioritized=True 时按工作优先级排序。"""
 
     async def get_detail(
         self,
@@ -249,11 +250,13 @@ async def customer_index(
             if any((stay_status, attention, memory_review, merge_review, tag_id))
             else query
         )
+        # 主列表按工作优先级排（Spec L1）；合并对象搜索不传，保持旧序。
         customers = await _get_service(request).list_customers(
             service_query,
             administrator,
             offset=(page - 1) * 50,
             limit=51,
+            prioritized=True,
         )
     except Exception as error:
         _raise_page_error(error)

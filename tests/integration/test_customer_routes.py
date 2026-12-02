@@ -97,10 +97,12 @@ class CustomerAdminStub:
         *,
         offset: int = 0,
         limit: int = 50,
+        prioritized: bool = False,
     ):
-        """按测试查询返回安全客户卡片并记录管理员编号。"""
+        """按测试查询返回安全客户卡片，记录管理员编号与是否按工作优先级排序。"""
         self._require_admin(administrator)
         self.list_calls.append((query, administrator.id, offset, limit))
+        self.prioritized_calls = [*getattr(self, "prioritized_calls", []), prioritized]
         query_text = query.query if isinstance(query, CustomerListFilters) else query
         if query_text == "订单":
             return [self.card, self.target_card]
@@ -685,6 +687,8 @@ def test_admin_searches_masked_manual_merge_targets_from_detail() -> None:
     assert "phone_ciphertext" not in detail.text
     assert "目标档案：测试客户（客户 #7）" not in detail.text
     assert customers.list_calls == [("订单", 1, 0, 50)]
+    # 合并搜索只取前 50 个，必须保持旧序，不能跟主列表一起改成工作优先级（Spec L1b）。
+    assert customers.prioritized_calls == [False]
 
 
 def test_customer_list_uses_bounded_pagination_and_preserves_search() -> None:
@@ -696,6 +700,7 @@ def test_customer_list_uses_bounded_pagination_and_preserves_search() -> None:
 
     assert response.status_code == 200
     assert customers.list_calls == [("老客户", 1, 50, 51)]
+    assert customers.prioritized_calls == [True]
     assert (
         'href="/employee/customers?query=%E8%80%81%E5%AE%A2%E6%88%B7&amp;page=1"'
         in response.text

@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +18,7 @@ from homestay_bot.domain.enums import (
     CustomerMemoryStatus,
     CustomerMergeStatus,
     EmployeeRole,
+    MessageOrigin,
 )
 from homestay_bot.domain.models import (
     AuditLog,
@@ -247,8 +248,14 @@ class SQLAlchemyCustomerRepository:
         *,
         offset: int,
         limit: int,
+        prioritized: bool = False,
     ) -> list[Customer]:
-        """按姓名、住宿和待处理条件稳定分页搜索未合并客户。"""
+        """按姓名、住宿和待处理条件稳定分页搜索未合并客户。
+
+        prioritized=True 只给客户管理主列表用：需要处理的客户在前，再按最近一条客人
+        来信倒序。默认保持旧序（主档更新时间），因为客户详情的合并对象搜索也调用
+        这里且只取前 50 个；改它的顺序会改变命中超过 50 人时能选到谁（Spec L1b）。
+        """
         statement = select(Customer).where(
             Customer.merged_into_customer_id.is_(None)
         )
@@ -378,13 +385,38 @@ class SQLAlchemyCustomerRepository:
                 .correlate(Customer)
                 .exists()
             )
+        if prioritized:
+            # 提升组与「仅看待处理」筛选同口径（用户裁决 D1）：有开放任务或未结客诉。
+            needs_work = case(
+                (open_task.exists() | open_complaint.exists(), 0), else_=1
+            )
+            # 最近活动只算客人来信：员工和机器人发出的消息会因群发、自动回复把客户
+            # 顶上来；cleared_by 是测试数据重置留下的空行，不算真实来信。
+            # ponytail: 关联子查询逐客户聚合消息，messages 没有覆盖 origin/sent_at 的
+            # 索引；客户或消息量上来后以 PostgreSQL 执行计划为准，再决定改写查询或
+            # 加索引（需迁移），实测记录见发布记录。
+            latest_guest_message = (
+                select(func.max(Message.sent_at))
+                .join(Conversation, Conversation.id == Message.conversation_id)
+                .where(
+                    Conversation.customer_id == Customer.id,
+                    Message.origin == MessageOrigin.GUEST,
+                    Message.message_metadata["cleared_by"].as_string().is_(None),
+                )
+                .correlate(Customer)
+                .scalar_subquery()
+            )
+            ordering: tuple[Any, ...] = (
+                needs_work,
+                latest_guest_message.desc().nullslast(),
+                Customer.id.desc(),
+            )
+        else:
+            ordering = (Customer.updated_at.desc(), Customer.id)
         return list(
             (
                 await self._session.scalars(
-                    statement.order_by(
-                        Customer.updated_at.desc(),
-                        Customer.id,
-                    )
+                    statement.order_by(*ordering)
                     .offset(offset)
                     .limit(limit)
                 )
@@ -752,8 +784,22 @@ class SQLAlchemyCustomerRepository:
                         PropertyProfile.id == BusinessTask.property_id,
                     )
                     .where(BusinessTask.customer_id == customer_id)
+                    # 开放任务在前，再按服务日倒序；无日期写死放最后，两库一致（Spec L12）。
                     .order_by(
-                        BusinessTask.service_date.desc(),
+                        case(
+                            (
+                                BusinessTask.status.in_(
+                                    [
+                                        BusinessTaskStatus.COMPLETED,
+                                        BusinessTaskStatus.CANCELLED,
+                                        BusinessTaskStatus.EXPIRED,
+                                    ]
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        ),
+                        BusinessTask.service_date.desc().nullslast(),
                         BusinessTask.id.desc(),
                     )
                     .limit(50)
@@ -773,7 +819,20 @@ class SQLAlchemyCustomerRepository:
                         Conversation.id == ComplaintReview.conversation_id,
                     )
                     .where(Conversation.customer_id == customer_id)
+                    # 未结客诉在前，已发送、已关闭沉底（Spec L13）。
                     .order_by(
+                        case(
+                            (
+                                ComplaintReview.status.in_(
+                                    [
+                                        ComplaintReviewStatus.SENT,
+                                        ComplaintReviewStatus.CANCELLED,
+                                    ]
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        ),
                         ComplaintReview.updated_at.desc(),
                         ComplaintReview.id.desc(),
                     )
@@ -857,8 +916,26 @@ class SQLAlchemyCustomerRepository:
                     await self._session.scalars(
                         select(CustomerMemoryItem)
                         .where(CustomerMemoryItem.customer_id == customer_id)
+                        # 状态列存枚举成员名，直接排会按字母把已生效排在待复核前；
+                        # 改用业务次序：待复核 → 已生效 → 其余（Spec L14）。
                         .order_by(
-                            CustomerMemoryItem.status,
+                            case(
+                                (
+                                    CustomerMemoryItem.status.in_(
+                                        [
+                                            CustomerMemoryStatus.CANDIDATE,
+                                            CustomerMemoryStatus.DISPUTED,
+                                        ]
+                                    ),
+                                    0,
+                                ),
+                                (
+                                    CustomerMemoryItem.status
+                                    == CustomerMemoryStatus.ACTIVE,
+                                    1,
+                                ),
+                                else_=2,
+                            ),
                             CustomerMemoryItem.updated_at.desc(),
                             CustomerMemoryItem.id.desc(),
                         )
@@ -894,7 +971,10 @@ class SQLAlchemyCustomerRepository:
                             CustomerMergeSuggestion.status
                             == CustomerMergeStatus.PENDING,
                         )
-                        .order_by(CustomerMergeSuggestion.created_at.desc())
+                        .order_by(
+                            CustomerMergeSuggestion.created_at.desc(),
+                            CustomerMergeSuggestion.id.desc(),
+                        )
                     )
                 ).all()
             )

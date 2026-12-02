@@ -26,8 +26,18 @@ from homestay_bot.repositories.admin_operations import (
     SQLAlchemyAdminOperationsRepository,
     StayRecord,
 )
+from homestay_bot.repositories.complaints import complaint_work_rank
 
 WUHAN_TIMEZONE = ZoneInfo("Asia/Shanghai")
+# 「待我关注」的类别次序（Spec L10）：客诉直接面对客人最紧急；凭证、提醒关系到能否
+# 顺利入住；待确认任务是内部调度；客户合并只影响档案整洁，放最后。
+_ATTENTION_KIND_ORDER: dict[str, int] = {
+    "complaint": 0,
+    "credential": 1,
+    "reminder": 2,
+    "task": 3,
+    "customer_merge": 4,
+}
 TIMELINE_PAST_DAYS = 2
 
 
@@ -482,30 +492,59 @@ class AdminOperationsService:
         cls,
         records: tuple[AttentionRecord, ...],
     ) -> tuple[AttentionItem, ...]:
-        """按房源和事项类型归并重复工作，投诉与合并仍保持独立。"""
+        """按房源和事项类型归并重复工作，投诉与合并仍保持独立，再按工作优先级排序。
+
+        排序（Spec L10，用户裁决 D2、D5、D6）：类别 客诉 → 凭证 → 提醒 → 待确认任务
+        → 客户合并；客诉之间用与投诉处理页相同的 complaint_work_rank；同档内等得最久
+        在前，归并卡片取组内最早的等待起点。卡片展示仍用组内最新记录的时间与入口，
+        record_ids 保留全组编号供批量处置。
+        """
         grouped: dict[
             tuple[AttentionKind, int | None, AttentionStatus],
             list[AttentionRecord],
         ] = defaultdict(list)
-        items: list[AttentionItem] = []
+        keyed: list[tuple[tuple[object, ...], AttentionItem]] = []
         for record in records:
             if record.kind in {"credential", "reminder", "task"}:
                 grouped[(record.kind, record.property_id, record.status)].append(
                     record
                 )
             else:
-                items.append(cls._attention_item(record))
+                keyed.append((cls._attention_sort_key((record,)), cls._attention_item(record)))
         for records_in_group in grouped.values():
             latest = max(records_in_group, key=lambda item: item.updated_at)
-            items.append(
-                cls._attention_item(
-                    latest,
-                    related_count=len(records_in_group),
-                    record_ids=tuple(item.record_id for item in records_in_group),
+            keyed.append(
+                (
+                    cls._attention_sort_key(tuple(records_in_group)),
+                    cls._attention_item(
+                        latest,
+                        related_count=len(records_in_group),
+                        record_ids=tuple(item.record_id for item in records_in_group),
+                    ),
                 )
             )
-        return tuple(
-            sorted(items, key=lambda item: item.updated_at, reverse=True)
+        keyed.sort(key=lambda pair: pair[0])
+        return tuple(item for _, item in keyed)
+
+    @staticmethod
+    def _attention_sort_key(records: tuple[AttentionRecord, ...]) -> tuple[object, ...]:
+        """计算一张关注卡片（单条或归并组）的排序键，越小越靠前。
+
+        组内记录同类型、同状态，所以类别与客诉优先级取第一条即可；等待起点取组内
+        最早值，编号取组内最小值作稳定平局键。
+        """
+        first = records[0]
+        rank = (
+            complaint_work_rank(first.status, first.risk_level or "")
+            if first.kind == "complaint" and isinstance(first.status, ComplaintReviewStatus)
+            else (0, 0, 0)
+        )
+        waiting = min(record.waiting_since or record.updated_at for record in records)
+        return (
+            _ATTENTION_KIND_ORDER[first.kind],
+            rank,
+            waiting,
+            min(record.record_id for record in records),
         )
 
     @staticmethod

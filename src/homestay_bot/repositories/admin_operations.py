@@ -53,6 +53,11 @@ class AttentionRecord:
     property_id: int | None
     room_title: str | None
     updated_at: datetime
+    # 排序用投影（Spec L10）。waiting_since 是这件待办开始等人的时间：提醒取转人工
+    # 时间（历史空值回退建单时间），其余取建单时间；缺省时服务层回退 updated_at。
+    # risk_level 只有客诉有，用于与投诉处理页共用同一套客诉优先级。
+    waiting_since: datetime | None = None
+    risk_level: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +120,8 @@ class SQLAlchemyAdminOperationsRepository:
                 ComplaintReview.id,
                 ComplaintReview.status,
                 ComplaintReview.updated_at,
+                ComplaintReview.created_at,
+                ComplaintReview.risk_level,
             )
             .where(
                 ComplaintReview.status.in_(
@@ -130,8 +137,17 @@ class SQLAlchemyAdminOperationsRepository:
             .order_by(ComplaintReview.updated_at, ComplaintReview.id)
         )
         records.extend(
-            AttentionRecord("complaint", record_id, status, None, None, updated_at)
-            for record_id, status, updated_at in complaint_rows
+            AttentionRecord(
+                "complaint",
+                record_id,
+                status,
+                None,
+                None,
+                updated_at,
+                waiting_since=created_at,
+                risk_level=risk_level,
+            )
+            for record_id, status, updated_at, created_at, risk_level in complaint_rows
         )
 
         credential_rows = await self._session.execute(
@@ -141,6 +157,8 @@ class SQLAlchemyAdminOperationsRepository:
                 PropertyProfile.id,
                 PropertyProfile.title,
                 CredentialDelivery.updated_at,
+                # 凭证没有「转入人工」时间列，以建单时间近似（Spec 队列等待起点）。
+                CredentialDelivery.created_at,
             )
             .join(RoomCredential, RoomCredential.id == CredentialDelivery.credential_id)
             .join(PropertyProfile, PropertyProfile.id == RoomCredential.property_id)
@@ -162,8 +180,11 @@ class SQLAlchemyAdminOperationsRepository:
                 property_id,
                 room_title,
                 updated_at,
+                waiting_since=created_at,
             )
-            for record_id, status, property_id, room_title, updated_at in credential_rows
+            for record_id, status, property_id, room_title, updated_at, created_at in (
+                credential_rows
+            )
         )
 
         # 这里刻意不再限定派生任务的状态。原先只认「仍处于待确认」的派生任务，
@@ -184,6 +205,11 @@ class SQLAlchemyAdminOperationsRepository:
                 PropertyProfile.id,
                 PropertyProfile.title,
                 LifecycleReminder.updated_at,
+                # 提醒先排程（SCHEDULED）、后转人工，建单时间不是开始等人的时间；
+                # 历史记录可能没写转人工时间，回退建单时间（Spec S3）。
+                func.coalesce(
+                    LifecycleReminder.manual_followup_at, LifecycleReminder.created_at
+                ),
             )
             .join(StayOrder, StayOrder.id == LifecycleReminder.order_id)
             .join(PropertyProfile, PropertyProfile.id == StayOrder.property_id)
@@ -201,8 +227,11 @@ class SQLAlchemyAdminOperationsRepository:
                 property_id,
                 room_title,
                 updated_at,
+                waiting_since=waiting_since,
             )
-            for record_id, status, property_id, room_title, updated_at in reminder_rows
+            for record_id, status, property_id, room_title, updated_at, waiting_since in (
+                reminder_rows
+            )
         )
 
         merge_rows = await self._session.execute(
@@ -210,13 +239,22 @@ class SQLAlchemyAdminOperationsRepository:
                 CustomerMergeSuggestion.id,
                 CustomerMergeSuggestion.status,
                 CustomerMergeSuggestion.updated_at,
+                CustomerMergeSuggestion.created_at,
             )
             .where(CustomerMergeSuggestion.status == CustomerMergeStatus.PENDING)
             .order_by(CustomerMergeSuggestion.updated_at, CustomerMergeSuggestion.id)
         )
         records.extend(
-            AttentionRecord("customer_merge", record_id, status, None, None, updated_at)
-            for record_id, status, updated_at in merge_rows
+            AttentionRecord(
+                "customer_merge",
+                record_id,
+                status,
+                None,
+                None,
+                updated_at,
+                waiting_since=created_at,
+            )
+            for record_id, status, updated_at, created_at in merge_rows
         )
 
         task_rows = await self._session.execute(
@@ -226,14 +264,23 @@ class SQLAlchemyAdminOperationsRepository:
                 PropertyProfile.id,
                 PropertyProfile.title,
                 BusinessTask.updated_at,
+                BusinessTask.created_at,
             )
             .outerjoin(PropertyProfile, PropertyProfile.id == BusinessTask.property_id)
             .where(BusinessTask.status == BusinessTaskStatus.PENDING_CONFIRMATION)
             .order_by(BusinessTask.updated_at, BusinessTask.id)
         )
         records.extend(
-            AttentionRecord("task", record_id, status, property_id, room_title, updated_at)
-            for record_id, status, property_id, room_title, updated_at in task_rows
+            AttentionRecord(
+                "task",
+                record_id,
+                status,
+                property_id,
+                room_title,
+                updated_at,
+                waiting_since=created_at,
+            )
+            for record_id, status, property_id, room_title, updated_at, created_at in task_rows
         )
         return tuple(records)
 

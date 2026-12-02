@@ -125,8 +125,9 @@ class CustomerAdminRepositoryPort(Protocol):
         *,
         offset: int,
         limit: int,
+        prioritized: bool = False,
     ) -> list[Any]:
-        """按分页边界搜索未合并客户。"""
+        """按分页边界搜索未合并客户；prioritized 只给主列表，合并搜索保持旧序。"""
 
     async def customer_list_facts(
         self,
@@ -272,13 +273,18 @@ class CustomerAdminService:
         *,
         offset: int,
         limit: int,
+        prioritized: bool = False,
     ) -> list[CustomerCard]:
-        """按分页边界向管理员返回不含密文的客户卡片。"""
+        """按分页边界向管理员返回不含密文的客户卡片。
+
+        prioritized=True 时按工作优先级排序（主列表入口），默认保持旧序供合并搜索。
+        """
         self._require_admin(administrator)
         customers = await self._repository.list_customers(
             query,
             offset=offset,
             limit=limit,
+            prioritized=prioritized,
         )
         customer_ids = [int(item.id) for item in customers]
         today = self._local_date_provider()

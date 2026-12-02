@@ -2958,14 +2958,16 @@ class SessionCustomerAdminService:
         *,
         offset: int,
         limit: int,
+        prioritized: bool = False,
     ) -> list[Any]:
-        """按分页边界返回脱敏客户卡片。"""
+        """按分页边界返回脱敏客户卡片；prioritized 只由客户主列表传入。"""
         async with self._factory() as session:
             return await self._service(session).list_customers(
                 query,
                 administrator,
                 offset=offset,
                 limit=limit,
+                prioritized=prioritized,
             )
 
     async def get_detail(
