@@ -3461,6 +3461,20 @@ class SessionKnowledgeAdminService:
                 referral_id, employee_id, generation=generation, reviewed=reviewed, **fields
             )
 
+    async def convert_referral_manually(
+        self,
+        referral_id: int,
+        employee_id: int,
+        *,
+        generation: int,
+        **fields: Any,
+    ) -> Any:
+        """在独立事务中把管理员自己填写的答案入库（资料核实手填 Spec M3）。"""
+        async with self._factory() as session:
+            return await KnowledgeAdminService(session).convert_referral_manually(
+                referral_id, employee_id, generation=generation, **fields
+            )
+
     async def close_referral(self, referral_id: int, employee_id: int) -> None:
         """在独立事务中关闭为「不入库」。"""
         async with self._factory() as session:

@@ -44,6 +44,7 @@ from homestay_bot.repositories.jobs import SQLAlchemyJobRepository
 from homestay_bot.repositories.knowledge_referrals import (
     DRAFT_SOURCE_LIMIT,
     DRAFTABLE_STATUSES,
+    MANUAL_ANSWER_STATUSES,
     OPEN_STATUSES,
     SQLAlchemyKnowledgeReferralRepository,
     window_start,
@@ -90,6 +91,17 @@ class KnowledgeFormError(OperationRefused):
     """
 
     status_code = 422
+
+
+class ReferralChangedError(KnowledgeFormError):
+    """资料核实在页面打开之后被换代、整理、关闭、入库或清空（手填 Spec M2，Codex R2）。
+
+    与字段填错不同：页面必须按最新记录重新渲染并丢弃刚提交的内容，否则旧答案会被回填进
+    新代次的表单、配上新代次号，管理员再点一次就绕过了对新草稿的核对；已清空的记录更不能
+    借错误回显把正文带回页面。
+    """
+
+    status_code = 409
 
 
 def _validate_active_english(
@@ -170,6 +182,8 @@ def _normalized_question(question: str | None) -> str:
 
 # 入库时管理员提交的全部文本字段，逐项做凭据检测（Spec 2026-10-08 fix2 §2.6(0)(5)）。
 _REFERRAL_TEXT_FIELDS = ("category", *_QA_FIELDS)
+# 资料核实入库去空白后必须非空的字段；英文由 `_validate_active_english` 负责（手填 Spec M6）。
+_REQUIRED_ZH_FIELDS = ("category", "question_zh", "answer_zh")
 _REFERRAL_SUPPRESSION = timedelta(days=30)
 
 
@@ -371,6 +385,16 @@ class KnowledgeAdminServicePort(Protocol):
         **fields: Any,
     ) -> Any:
         """把已整理的草稿核对后入库。"""
+
+    async def convert_referral_manually(
+        self,
+        referral_id: int,
+        employee_id: int,
+        *,
+        generation: int,
+        **fields: Any,
+    ) -> Any:
+        """管理员自己填写答案入库（待处理、没找到答案、草稿失败）。"""
 
     async def close_referral(self, referral_id: int, employee_id: int) -> None:
         """关闭为「不入库」并写入 30 天抑制。"""
@@ -1273,8 +1297,9 @@ class KnowledgeAdminService:
         """一个事务完成入库，仿照 `convert_candidate`，不调用会自行提交的 `create`。
 
         锁定记录，核对「状态 = 已整理、代次 = 页面携带的代次、草稿完整」；服务端校验
-        「已核对」勾选；全部提交字段做凭据检测与占位符拦截，按范围校验后建启用知识；只结束
-        实际采用的这条记录。中途失败全部回滚，不留下孤立的启用知识（V6-R6、V7-R4）。
+        「已核对」勾选；提交字段走两条入库路径共用的 `_validate_referral_submission`，按范围
+        校验后建启用知识；只结束实际采用的这条记录。中途失败全部回滚，不留下孤立的启用知识
+        （V6-R6、V7-R4）。记录已变化时抛 `ReferralChangedError`，页面据此丢弃旧提交。
         """
         repository = SQLAlchemyKnowledgeReferralRepository(self._session)
         referral = await repository.get(referral_id, lock=True)
@@ -1286,9 +1311,87 @@ class KnowledgeAdminService:
             or referral.generation != generation
             or not all(str(draft.get(name, "")).strip() for name in _QA_FIELDS)
         ):
-            raise KnowledgeFormError("草稿已变化或尚未整理完成，请刷新页面后重新核对")
+            raise ReferralChangedError("草稿已变化或尚未整理完成，请刷新页面后重新核对")
         if not reviewed:
             raise KnowledgeFormError("请先核对中英答案与适用范围，并勾选「已核对」")
+        await self._validate_referral_submission(fields)
+        try:
+            # 先原子取得入库资格，清空或换代先提交时不能再创建孤立知识。
+            result = cast(CursorResult[Any], await self._session.execute(
+                update(KnowledgeReferral).where(
+                    KnowledgeReferral.id == referral_id,
+                    KnowledgeReferral.status == KnowledgeReferralStatus.DRAFTED,
+                    KnowledgeReferral.generation == generation,
+                ).values(status=KnowledgeReferralStatus.CONVERTED)
+                .execution_options(synchronize_session=False)
+            ))
+            if result.rowcount != 1:
+                raise ReferralChangedError("草稿已变化或尚未整理完成，请刷新页面后重新核对")
+            entry = await self._create_referral_entry(
+                referral_id, employee_id, fields, action="knowledge_referral.convert"
+            )
+            await self._session.commit()
+        except BaseException:
+            await self._session.rollback()
+            raise
+        return entry
+
+    async def convert_referral_manually(
+        self,
+        referral_id: int,
+        employee_id: int,
+        *,
+        generation: int,
+        **fields: Any,
+    ) -> KnowledgeEntry:
+        """管理员自己填写答案入库（资料核实手填 Spec 2026-12-02 M3）。
+
+        管家不在会话里文字回答时草稿只能是「没找到答案」，管理员却能登录后台直接写已核实的
+        事实（D-G12 作废的理由只对管家成立）。一个事务：锁记录、核对「状态 ∈ 手填白名单且
+        代次 = 页面代次」、走与草稿入库相同的字段校验、条件更新取得资格并清掉草稿与冻结来源
+        （手填不以它们为依据，详情页不应再把模型草稿当作依据展示）、建启用知识、写审计后提交。
+        不要求「已核对」勾选：内容即管理员亲手填写（用户裁决 D4；fix2 §2.6(5) 只约束模型草稿）。
+        """
+        repository = SQLAlchemyKnowledgeReferralRepository(self._session)
+        referral = await repository.get(referral_id, lock=True)
+        if referral is None:
+            raise LookupError(f"资料核实不存在: {referral_id}")
+        if referral.status not in MANUAL_ANSWER_STATUSES or referral.generation != generation:
+            raise ReferralChangedError("这条资料核实已被更新，请核对最新内容后再提交")
+        await self._validate_referral_submission(fields)
+        try:
+            # 与草稿入库同理：状态与代次写进同一条 UPDATE 的条件里，SQLite 无行锁也成立；
+            # 迟到的草稿写回只匹配「整理中 + 代次」，记录离开开放状态后写不回来。
+            result = cast(CursorResult[Any], await self._session.execute(
+                update(KnowledgeReferral).where(
+                    KnowledgeReferral.id == referral_id,
+                    KnowledgeReferral.status.in_(MANUAL_ANSWER_STATUSES),
+                    KnowledgeReferral.generation == generation,
+                ).values(
+                    status=KnowledgeReferralStatus.CONVERTED, draft=None, source_message_ids=[],
+                ).execution_options(synchronize_session=False)
+            ))
+            if result.rowcount != 1:
+                raise ReferralChangedError("这条资料核实已被更新，请核对最新内容后再提交")
+            entry = await self._create_referral_entry(
+                referral_id, employee_id, fields, action="knowledge_referral.convert_manual"
+            )
+            await self._session.commit()
+        except BaseException:
+            await self._session.rollback()
+            raise
+        return entry
+
+    async def _validate_referral_submission(self, fields: dict[str, Any]) -> None:
+        """两条资料核实入库路径共用的提交校验，规则只写这一处（手填 Spec M6）。
+
+        表单层 `min_length=1` 接受纯空格，`_fields` 去空白后可能是空串，而占位符与英文校验
+        都不查中文是否为空（Codex R1 实测）；所以在服务边界复核去空白后的分类与中文问答。
+        随后依次做范围选择、凭据与隐私检测（分类、中英问答、每个关键词）、占位符拦截、
+        范围与房间存在性、启用知识的英文不变式。
+        """
+        if any(not str(fields.get(name) or "").strip() for name in _REQUIRED_ZH_FIELDS):
+            raise KnowledgeFormError("分类、中文问题和中文答案都要填写，不能只填空格")
         if fields.get("scope") not in {"property", "global"}:
             raise KnowledgeFormError("请选择「仅此房间」或「全店」")
         texts = [str(fields.get(name) or "") for name in _REFERRAL_TEXT_FIELDS]
@@ -1305,32 +1408,24 @@ class KnowledgeAdminService:
             question_en=fields.get("question_en"),
             answer_en=fields.get("answer_en"),
         )
-        try:
-            # 先原子取得入库资格，清空或换代先提交时不能再创建孤立知识。
-            result = cast(CursorResult[Any], await self._session.execute(
-                update(KnowledgeReferral).where(
-                    KnowledgeReferral.id == referral_id,
-                    KnowledgeReferral.status == KnowledgeReferralStatus.DRAFTED,
-                    KnowledgeReferral.generation == generation,
-                ).values(status=KnowledgeReferralStatus.CONVERTED)
-                .execution_options(synchronize_session=False)
-            ))
-            if result.rowcount != 1:
-                raise KnowledgeFormError("草稿已变化或尚未整理完成，请刷新页面后重新核对")
-            entry = KnowledgeEntry(**fields, is_enabled=True, updated_by=employee_id)
-            self._session.add(entry)
-            await self._session.flush()
-            await self._session.execute(
-                update(KnowledgeReferral).where(KnowledgeReferral.id == referral_id)
-                .values(knowledge_entry_id=entry.id).execution_options(synchronize_session=False)
-            )
-            self._add_referral_audit(
-                employee_id, "knowledge_referral.convert", referral_id, knowledge_entry_id=entry.id
-            )
-            await self._session.commit()
-        except BaseException:
-            await self._session.rollback()
-            raise
+
+    async def _create_referral_entry(
+        self,
+        referral_id: int,
+        employee_id: int,
+        fields: dict[str, Any],
+        *,
+        action: str,
+    ) -> KnowledgeEntry:
+        """在已取得入库资格的事务里建启用知识、回写知识编号并记审计；不提交，由调用方提交。"""
+        entry = KnowledgeEntry(**fields, is_enabled=True, updated_by=employee_id)
+        self._session.add(entry)
+        await self._session.flush()
+        await self._session.execute(
+            update(KnowledgeReferral).where(KnowledgeReferral.id == referral_id)
+            .values(knowledge_entry_id=entry.id).execution_options(synchronize_session=False)
+        )
+        self._add_referral_audit(employee_id, action, referral_id, knowledge_entry_id=entry.id)
         return entry
 
     async def close_referral(self, referral_id: int, employee_id: int) -> None:

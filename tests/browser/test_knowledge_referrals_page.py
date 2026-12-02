@@ -339,3 +339,163 @@ def test_enable_refusal_preserves_source_and_consumes_csrf_once(referral_client,
     replay = client.post("/employee/knowledge/1/enable", data=form,
                          headers={"accept": "application/json"})
     assert replay.status_code == 409
+
+
+# ---- 1.80.0 管理员自己填写答案（资料核实手填 Spec 2026-12-02） ----
+
+
+def _manual_form(token: str, generation: str = "0", **overrides: str | None) -> dict[str, str]:
+    """手填表单：没有「已核对」字段（用户裁决 D4）。"""
+    form: dict[str, str | None] = {
+        "csrf_token": token, "generation": generation, "category": "房间",
+        "question_zh": "401能看江景吗？", "answer_zh": "401卧室窗外能看到江景（管理员核实）。",
+        "question_en": "Does room 401 have a river view?",
+        "answer_en": "Yes, the bedroom of 401 faces the river.",
+        "keywords": "江景", "scope_choice": "property", "property_id": "401",
+    }
+    form.update(overrides)
+    return {key: value for key, value in form.items() if value is not None}
+
+
+def _manual_section(html: str) -> str:
+    """取手填区块的 HTML；不存在时返回空串。"""
+    match = re.search(r'<section[^>]*id="referral-manual".*?</section>', html, re.S)
+    return match.group(0) if match else ""
+
+
+def _sql(tmp_path, statement: str) -> None:
+    """直接改临时库复现「已清空」「知识已删」等外部变化（与被测路由无关的准备步骤）。"""
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "referrals.db") as connection:
+        connection.execute(statement)
+
+
+def test_pending_shows_collapsed_manual_form_and_no_answer_expands_it(
+    referral_client, browser  # noqa: F811
+) -> None:
+    """待处理：手填区块收起、预填标准问题；已整理没有手填入口；没找到答案时默认展开，
+    手机宽度下表单可见且无横向滚动。"""
+    client, _, referral = referral_client
+    pending = _manual_section(client.get("/employee/knowledge-referrals/2").text)
+    assert "自己填写答案" in pending and "<details" in pending and " open" not in pending
+    assert "401是否江景" in pending and "确认并启用知识" in pending
+    assert 'name="reviewed"' not in pending
+    assert _manual_section(client.get("/employee/knowledge-referrals/1").text) == ""
+    token = _csrf(client.get("/employee/knowledge-referrals/2").text)
+    client.post("/employee/knowledge-referrals/2/draft", data={"csrf_token": token})
+    assert referral(2).status is KnowledgeReferralStatus.NO_ANSWER
+    expanded = client.get("/employee/knowledge-referrals/2").text
+    assert "<details class=\"filter-disclosure\" open>" in _manual_section(expanded)
+    page = _render(browser, expanded)
+    try:
+        assert page.locator('#referral-manual textarea[name="answer_zh"]').is_visible()
+        assert page.get_by_role("button", name="确认并启用知识").is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    finally:
+        page.close()
+
+
+def test_manual_answer_converts_and_detail_shows_where_it_went(referral_client, tmp_path) -> None:
+    """手填提交：303 回详情、建启用知识、显示「已入库为知识 #N」；知识被删后显示不可用。"""
+    client, count, referral = referral_client
+    token = _csrf(client.get("/employee/knowledge-referrals/2").text)
+    response = client.post("/employee/knowledge-referrals/2/manual", data=_manual_form(token),
+                           follow_redirects=False)
+    assert response.status_code == 303
+    assert count(KnowledgeEntry, is_enabled=True) == 1
+    record = referral(2)
+    assert record.status is KnowledgeReferralStatus.CONVERTED
+    detail = client.get("/employee/knowledge-referrals/2").text
+    assert f'href="/employee/knowledge/{record.knowledge_entry_id}"' in detail
+    assert f"已入库为知识 #{record.knowledge_entry_id}" in detail
+    assert "已启用，可在所选范围及有效期内用于回答" in detail
+    assert _manual_section(detail) == ""
+    _sql(tmp_path, "UPDATE knowledge_referrals SET knowledge_entry_id = NULL WHERE id = 2")
+    assert "关联知识已删除或不可用" in client.get("/employee/knowledge-referrals/2").text
+
+
+def test_manual_field_error_keeps_input_and_issues_new_csrf(referral_client) -> None:
+    """字段错误（启用却缺英文答案）：422，展开原表单保留输入，换发新令牌。"""
+    client, count, _ = referral_client
+    token = _csrf(client.get("/employee/knowledge-referrals/2").text)
+    response = client.post(
+        "/employee/knowledge-referrals/2/manual", data=_manual_form(token, answer_en=""),
+        headers={"accept": "text/html"},
+    )
+    assert response.status_code == 422
+    assert count(KnowledgeEntry) == 0
+    assert "英文" in response.text and "已保留你刚才填写的内容" in response.text
+    section = _manual_section(response.text)
+    assert " open" in section and "401卧室窗外能看到江景（管理员核实）。" in section
+    assert _csrf(response.text) != token
+
+
+def test_stale_manual_page_does_not_carry_old_answer_into_new_generation(referral_client) -> None:
+    """甲停在第 0 代手填页，乙点了整理草稿（第 1 代）：甲提交 409，旧答案不回显，不建知识。"""
+    client, count, referral = referral_client
+    token = _csrf(client.get("/employee/knowledge-referrals/2").text)
+    client.post("/employee/knowledge-referrals/2/draft", data={"csrf_token": token})
+    assert referral(2).generation == 1
+    token = _csrf(client.get("/employee/knowledge-referrals/2").text)
+    response = client.post(
+        "/employee/knowledge-referrals/2/manual", data=_manual_form(token, generation="0"),
+        headers={"accept": "text/html"},
+    )
+    assert response.status_code == 409
+    assert "已被更新" in response.text
+    assert "管理员核实" not in response.text and "已保留你刚才填写的内容" not in response.text
+    assert 'name="generation" value="1"' in _manual_section(response.text)
+    assert count(KnowledgeEntry) == 0
+
+
+def test_stale_model_draft_page_does_not_carry_old_answer_into_new_draft(referral_client) -> None:
+    """旧草稿入库路径同样修复：草稿已换代时提交旧页 409，旧答案不被回填进新草稿表单。"""
+    client, count, _ = referral_client
+    token = _csrf(client.get("/employee/knowledge-referrals/1").text)
+    response = client.post(
+        "/employee/knowledge-referrals/1/convert",
+        data=_convert_form(token, generation="0", answer_zh="旧页面上改过的答案"),
+        headers={"accept": "text/html"},
+    )
+    assert response.status_code == 409
+    assert "旧页面上改过的答案" not in response.text
+    assert count(KnowledgeEntry) == 0
+
+
+def test_manual_submit_after_clearing_shows_cleared_page_only(referral_client, tmp_path) -> None:
+    """提交时记录已被清空：409，按已清空页渲染，不回显任何旧正文。"""
+    client, count, _ = referral_client
+    token = _csrf(client.get("/employee/knowledge-referrals/2").text)
+    _sql(tmp_path, "UPDATE knowledge_referrals SET status = 'CLEARED', question = NULL, "
+                   "canonical_question = NULL, generation = generation + 1 WHERE id = 2")
+    response = client.post(
+        "/employee/knowledge-referrals/2/manual", data=_manual_form(token),
+        headers={"accept": "text/html"},
+    )
+    assert response.status_code == 409
+    assert "（已清空）" in response.text
+    assert "管理员核实" not in response.text and "401是否江景" not in response.text
+    assert _manual_section(response.text) == ""
+    assert count(KnowledgeEntry) == 0
+
+
+def test_non_admin_cannot_post_manual_answer(tmp_path, referral_client) -> None:
+    """非管理员访问手填路由被拒，不建知识。"""
+    _, count, _ = referral_client
+    engine = create_engine(f"sqlite+aiosqlite:///{tmp_path / 'referrals.db'}")
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="synthetic-staff-session")
+    app.add_exception_handler(OperationRefused, handle_operation_refused)
+    app.include_router(employee_auth_router)
+    app.include_router(referrals_router)
+    configure_admin_auth(app, EmployeeRole.STAFF)
+    app.state.knowledge_admin_service = SessionKnowledgeAdminService(
+        create_session_factory(engine)
+    )
+    with TestClient(app) as staff:
+        login_admin(staff, next_path="/employee/knowledge-referrals")
+        response = staff.post("/employee/knowledge-referrals/2/manual",
+                              data=_manual_form("synthetic-token"))
+    assert response.status_code == 403
+    assert count(KnowledgeEntry) == 0

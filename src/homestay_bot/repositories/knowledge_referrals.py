@@ -33,6 +33,13 @@ DRAFTABLE_STATUSES = (
 )
 # 仍在等待管家或管理员处理的开放状态，后台待处理数量按它统计（D-G17）。
 OPEN_STATUSES = (*DRAFTABLE_STATUSES, KnowledgeReferralStatus.DRAFTING)
+# 管理员可以自己填写答案入库的状态（资料核实手填 Spec 2026-12-02 M3）：不含「已整理」——
+# 那里已有可编辑的草稿入库表单，开放手填等于绕过草稿审核；不含「整理中」（用户裁决 D2）。
+MANUAL_ANSWER_STATUSES = (
+    KnowledgeReferralStatus.PENDING,
+    KnowledgeReferralStatus.NO_ANSWER,
+    KnowledgeReferralStatus.DRAFT_FAILED,
+)
 # 草稿任务的三个终态写回目标。
 DRAFT_RESULT_STATUSES = (
     KnowledgeReferralStatus.DRAFTED,

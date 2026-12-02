@@ -4,18 +4,39 @@
 {# 失败提示就地显示在摘要卡里并附「已保留填写内容」，顶层布局不再重复渲染同一条 error。 #}
 {% set layout_error_inline = true %}
 
+{# 草稿入库与手填入库共用的字段（手填 Spec M1），避免两张表单字段漂移。v 是预填或回填值。 #}
+{% macro answer_fields(v, properties, property_unknown) %}
+    <fieldset><legend>适用范围（必选）</legend>
+      <label class="checkbox"><input type="radio" name="scope_choice" value="property" required {% if v.scope_choice == "property" %}checked{% endif %}><span>仅此房间</span></label>
+      <label class="checkbox"><input type="radio" name="scope_choice" value="global" required {% if v.scope_choice == "global" %}checked{% endif %}><span>全店</span></label>
+      <label>房间（选「仅此房间」时必填{% if property_unknown %}；转交时房源未确定{% endif %}）<select name="property_id"><option value="">未选择</option>{% for room in properties %}<option value="{{ room.id }}" {% if v.property_id == room.id %}selected{% endif %}>{{ room_label(room) }}{% if not room.is_active %}（已停用）{% endif %}</option>{% endfor %}</select></label>
+    </fieldset>
+    <label>分类<input name="category" value="{{ v.category or '' }}" maxlength="64" required></label>
+    <label>中文问题<textarea name="question_zh" maxlength="500" required>{{ v.question_zh or "" }}</textarea></label>
+    <label>中文答案<textarea name="answer_zh" maxlength="10000" required>{{ v.answer_zh or "" }}</textarea></label>
+    <label>English question<textarea name="question_en" maxlength="500" required>{{ v.question_en or "" }}</textarea></label>
+    <label>English answer<textarea name="answer_en" maxlength="10000" required>{{ v.answer_en or "" }}</textarea></label>
+    <label>关键词（逗号分隔）<input name="keywords" value="{{ v.keywords_text or '' }}" maxlength="1000"></label>
+    <label>生效日期（可不填）<input type="date" name="valid_from" value="{{ v.valid_from or '' }}"></label>
+    <label>有效至（含当日，可不填）<input type="date" name="valid_until" value="{{ v.valid_until or '' }}"></label>
+{% endmacro %}
+
 {% block page_actions %}<a class="button button--secondary" href="/employee/knowledge-referrals">返回资料核实</a>{% endblock %}
 {% block content %}
 {% set label = status_labels[referral.status] %}
-{% set values = submitted %}
+{# 只有提交时的代次仍是最新代次，才把刚提交的内容回填到提交它的那张表单（Codex R2）。 #}
+{% set fresh = submitted is not none and submitted.generation == referral.generation %}
+{% set values = submitted if fresh and submitted_form == "draft" else none %}
+{% set manual_values = submitted if fresh and submitted_form == "manual" else none %}
 <section class="panel panel--padded detail-section" id="referral-summary">
   <div class="section-heading"><div><p class="eyebrow">资料核实 #{{ referral.id }} · {{ referral.created_at | datetime_zh }}</p><h2>{{ referral.question or "（已清空）" }}</h2></div>{{ ui.badge(label[0], label[1]) }}</div>
-  {% if error %}<p class="alert alert--danger" role="alert" id="referral-error" tabindex="-1">{{ error }}{% if values %}（已保留你刚才填写的内容。）{% endif %}</p>{% endif %}
+  {% if error %}<p class="alert alert--danger" role="alert" id="referral-error" tabindex="-1">{{ error }}{% if values or manual_values %}（已保留你刚才填写的内容。）{% endif %}</p>{% endif %}
   <dl class="detail-grid">
     <dt>客人原问（已脱敏）</dt><dd class="long-text">{{ referral.question or "—" }}</dd>
     <dt>标准问题</dt><dd class="long-text">{{ referral.canonical_question or "—" }}</dd>
     <dt>分类</dt><dd>{{ referral.category or "—" }}</dd>
     <dt>房源</dt><dd>{% if detail.property %}{{ room_label(detail.property) }}{% else %}未确定{% endif %}</dd>
+    {% if referral.status == statuses.CONVERTED %}<dt>入库去向</dt><dd>{% if referral.knowledge_entry_id %}<a href="/employee/knowledge/{{ referral.knowledge_entry_id }}">已入库为知识 #{{ referral.knowledge_entry_id }}</a>{% else %}关联知识已删除或不可用{% endif %}</dd>{% endif %}
   </dl>
 </section>
 
@@ -46,24 +67,42 @@
   <form method="post" action="/employee/knowledge-referrals/{{ referral.id }}/convert" data-unsaved-warning>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="generation" value="{{ referral.generation }}">
-    <fieldset><legend>适用范围（必选）</legend>
-      <label class="checkbox"><input type="radio" name="scope_choice" value="property" required {% if values and values.scope_choice == "property" %}checked{% endif %}><span>仅此房间</span></label>
-      <label class="checkbox"><input type="radio" name="scope_choice" value="global" required {% if values and values.scope_choice == "global" %}checked{% endif %}><span>全店</span></label>
-      {% set chosen_room = values.property_id if values else referral.property_id %}
-      <label>房间（选「仅此房间」时必填{% if referral.property_id is none %}；转交时房源未确定{% endif %}）<select name="property_id"><option value="">未选择</option>{% for room in properties %}<option value="{{ room.id }}" {% if chosen_room == room.id %}selected{% endif %}>{{ room_label(room) }}{% if not room.is_active %}（已停用）{% endif %}</option>{% endfor %}</select></label>
-    </fieldset>
-    <label>分类<input name="category" value="{{ values.category if values else draft.get('category') or referral.category or '' }}" maxlength="64" required></label>
-    <label>中文问题<textarea name="question_zh" maxlength="500" required>{{ values.question_zh if values else draft.get("question_zh", "") }}</textarea></label>
-    <label>中文答案<textarea name="answer_zh" maxlength="10000" required>{{ values.answer_zh if values else draft.get("answer_zh", "") }}</textarea></label>
-    <label>English question<textarea name="question_en" maxlength="500" required>{{ values.question_en if values else draft.get("question_en", "") }}</textarea></label>
-    <label>English answer<textarea name="answer_en" maxlength="10000" required>{{ values.answer_en if values else draft.get("answer_en", "") }}</textarea></label>
-    <label>关键词（逗号分隔）<input name="keywords" value="{{ (values.keywords_list if values else draft.get('keywords', [])) | join(',') }}" maxlength="1000"></label>
-    <label>生效日期（可不填）<input type="date" name="valid_from" value="{{ values.valid_from if values else '' }}"></label>
-    <label>有效至（含当日，可不填）<input type="date" name="valid_until" value="{{ values.valid_until if values else '' }}"></label>
+    {% set draft_v = values if values else {
+      "scope_choice": none, "property_id": referral.property_id,
+      "category": draft.get("category") or referral.category,
+      "question_zh": draft.get("question_zh", ""), "answer_zh": draft.get("answer_zh", ""),
+      "question_en": draft.get("question_en", ""), "answer_en": draft.get("answer_en", ""),
+      "keywords_text": draft.get("keywords", []) | join(","),
+      "valid_from": "", "valid_until": "",
+    } %}
+    {{ answer_fields(draft_v, properties, referral.property_id is none) }}
     <label class="checkbox"><input type="checkbox" name="reviewed" value="1" required {% if values and values.reviewed %}checked{% endif %}><span>已核对中英答案与适用范围</span></label>
     <button type="submit">确认并入库</button>
   </form>
   {% endif %}
+</section>
+{% endif %}
+
+{% if referral.status in manual_statuses %}
+<section class="panel panel--padded detail-section" id="referral-manual">
+  {# 没找到答案、草稿失败时默认展开；待处理默认收起，管理员可能想先让机器人整理。 #}
+  <details class="filter-disclosure"{% if manual_values or referral.status != statuses.PENDING %} open{% endif %}>
+    <summary>自己填写答案</summary>
+    {% if referral.sensitive %}<p class="alert alert--warning" role="status">原问含敏感信息，只填经核实、可给其他客人复用的事实。</p>{% endif %}
+    <p class="help-text">管家没在会话里文字回复时，可以直接写已核实的答案。提交后知识立即启用，所选范围内的客人提问时机器人会用它回答；中英文都要填写。</p>
+    {% set manual_v = manual_values if manual_values else {
+      "scope_choice": none, "property_id": referral.property_id,
+      "category": referral.category, "question_zh": referral.canonical_question,
+      "answer_zh": "", "question_en": "", "answer_en": "", "keywords_text": "",
+      "valid_from": "", "valid_until": "",
+    } %}
+    <form method="post" action="/employee/knowledge-referrals/{{ referral.id }}/manual" data-unsaved-warning>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="generation" value="{{ referral.generation }}">
+      {{ answer_fields(manual_v, properties, referral.property_id is none) }}
+      <button type="submit">确认并启用知识</button>
+    </form>
+  </details>
 </section>
 {% endif %}
 

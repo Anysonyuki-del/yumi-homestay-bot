@@ -1,3 +1,13 @@
+# 资料核实·管理员手填答案（2026-12-02，基于 dcd5f97 / 1.79.3）
+
+依据 `docs/specs/2026-12-02_referral-manual-answer-spec.md` v2（Codex 一审定向修订）。用户 2026-12-02「全按推荐，开始」：D1 英文必填、D2 整理中不能手填、D3 版本 1.80.0、D4 手填不要求勾「已核对」。提交、推送、部署另行授权。
+
+- [x] 服务层：`convert_referral_manually`、共用 `_validate_referral_submission`（去空白必填）、`ReferralChangedError`、`MANUAL_ANSWER_STATUSES`
+- [x] 路由与页面：`POST /{id}/manual`、失败三分回显（两条路径）、共用表单宏、入库去向
+- [x] 判别性测试（SQLite 19 + 页面 7 + PostgreSQL 4，改前全部失败）+ 全量
+- [x] 1.80.0 版本号、`CHANGELOG.md`、`docs/releases/1.80.0.md`
+- [ ] 用户授权后：提交、推送、部署；登录后台在「没找到答案」的资料核实上手填一次
+
 # 员工后台工作列表排序（2026-12-02，基于 58a53e5 / 1.79.2）
 
 依据 `docs/specs/2026-12-02_admin-list-ordering-spec.md` 定稿（Codex 三审通过）。用户 2026-12-02「全按推荐，开始」：D1–D7 全取推荐。提交、推送、部署另行授权。

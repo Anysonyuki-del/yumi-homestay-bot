@@ -806,3 +806,133 @@ async def test_two_real_conversions_create_exactly_one_entry(pg_engine) -> None:
         record = await session.get(KnowledgeReferral, 1)
         assert entry.is_enabled and record.knowledge_entry_id == entry.id
         assert record.status is KnowledgeReferralStatus.CONVERTED
+
+
+# ---- 1.80.0 管理员手填入库（资料核实手填 Spec 2026-12-02 验证段，Codex R3） ----
+
+
+_MANUAL_FIELDS: dict[str, Any] = {
+    "scope": "global", "property_id": None, "valid_from": None, "valid_until": None,
+    "category": "设施", "question_zh": "健身房几点开门？", "answer_zh": "七点开门（管理员核实）。",
+    "question_en": "When does the gym open?", "answer_en": "7 a.m.", "keywords": [],
+    "trigger_any": None, "trigger_exclude": None,
+}
+
+
+async def _pending_referral(factory) -> int:
+    """一条待处理转交（代次 0，没点过整理），返回所在会话编号。"""
+    conversation_id, source = await _seed(factory, "pg-manual", GAP)
+    async with factory() as session:
+        session.add(KnowledgeReferral(
+            conversation_id=conversation_id, source_message_id=source.msgid, unit_id="1:0-7",
+            plan_item_id=1, question=GAP, normalized_question="健身房开放时间",
+        ))
+        await session.commit()
+    return conversation_id
+
+
+async def _manual_outcome(factory) -> tuple[Any, int, int]:
+    """（转交记录, 知识条数, 手填成功审计条数）。"""
+    from homestay_bot.domain.models import AuditLog
+
+    async with factory() as session:
+        record = await session.get(KnowledgeReferral, 1)
+        entries = await session.scalar(select(func.count()).select_from(KnowledgeEntry))
+        audits = await session.scalar(
+            select(func.count()).select_from(AuditLog)
+            .where(AuditLog.action == "knowledge_referral.convert_manual")
+        )
+    return record, int(entries or 0), int(audits or 0)
+
+
+async def _clear(factory, conversation_id: int) -> None:
+    """清空测试号客户（独立事务）。"""
+    async with factory() as session:
+        conversation = await session.get(Conversation, conversation_id)
+        await SQLAlchemyCustomerRepository(session).clear_test_customer_data(
+            conversation.customer_id, administrator_id=None  # type: ignore[arg-type]
+        )
+        await session.commit()
+
+
+async def _manual(factory, generation: int = 0) -> Any:
+    """一次手填入库请求（独立会话，保留真实校验、行锁、条件更新与事务）。"""
+    async with factory() as session:
+        return await KnowledgeAdminService(session).convert_referral_manually(
+            1, None, generation=generation, **_MANUAL_FIELDS  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.asyncio
+async def test_clear_then_stale_manual_answer_is_refused(pg_engine) -> None:  # noqa: F811
+    """先清空、后提交旧代次手填：手填被拒，保持已清空，零新增知识、零手填成功审计。"""
+    from homestay_bot.routes.knowledge import ReferralChangedError
+
+    factory = async_sessionmaker(pg_engine, expire_on_commit=False)
+    conversation_id = await _pending_referral(factory)
+    await _clear(factory, conversation_id)
+    with pytest.raises(ReferralChangedError):
+        await _manual(factory, generation=0)
+    record, entries, audits = await _manual_outcome(factory)
+    assert record.status is KnowledgeReferralStatus.CLEARED
+    assert (entries, audits) == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_manual_answer_then_clear_keeps_entry_and_trace(pg_engine) -> None:  # noqa: F811
+    """先手填、后清空：最终已清空且正文与冻结来源清除；已建的一条知识保留，编号与审计可追溯。"""
+    factory = async_sessionmaker(pg_engine, expire_on_commit=False)
+    conversation_id = await _pending_referral(factory)
+    entry = await _manual(factory)
+    await _clear(factory, conversation_id)
+    record, entries, audits = await _manual_outcome(factory)
+    assert record.status is KnowledgeReferralStatus.CLEARED
+    assert (record.question, record.draft, record.source_message_ids) == (None, None, [])
+    assert record.knowledge_entry_id == entry.id
+    assert (entries, audits) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_manual_answer_waits_for_clearing_lock_then_is_refused(pg_engine) -> None:  # noqa: F811
+    """清空事务持锁未提交时手填必须等待；清空提交后手填看到已清空而被拒，不建知识。"""
+    from homestay_bot.routes.knowledge import ReferralChangedError
+
+    factory = async_sessionmaker(pg_engine, expire_on_commit=False)
+    conversation_id = await _pending_referral(factory)
+    async with factory() as clearing:
+        conversation = await clearing.get(Conversation, conversation_id)
+        await SQLAlchemyCustomerRepository(clearing).clear_test_customer_data(
+            conversation.customer_id, administrator_id=None  # type: ignore[arg-type]
+        )
+        manual = asyncio.create_task(_manual(factory))
+        await asyncio.sleep(0.5)
+        assert not manual.done(), "手填应等待清空事务释放转交行"
+        await clearing.commit()
+    with pytest.raises(ReferralChangedError):
+        await asyncio.wait_for(manual, 5)
+    record, entries, audits = await _manual_outcome(factory)
+    assert record.status is KnowledgeReferralStatus.CLEARED and (entries, audits) == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_manual_answer_races_start_draft_with_one_winner(pg_engine) -> None:  # noqa: F811
+    """手填与「整理草稿」并发：只有一方成功；手填赢则已入库带一条知识，整理赢则无知识。"""
+    factory = async_sessionmaker(pg_engine, expire_on_commit=False)
+    await _pending_referral(factory)
+
+    async def start_draft() -> None:
+        async with factory() as session:
+            await KnowledgeAdminService(session).start_referral_draft(1, None)  # type: ignore[arg-type]
+
+    results = await asyncio.wait_for(
+        asyncio.gather(_manual(factory), start_draft(), return_exceptions=True), 10,
+    )
+    failures = [result for result in results if isinstance(result, KnowledgeFormError)]
+    assert len(failures) == 1, results
+    record, entries, audits = await _manual_outcome(factory)
+    if isinstance(results[0], KnowledgeEntry):
+        assert record.status is KnowledgeReferralStatus.CONVERTED
+        assert (entries, audits, record.knowledge_entry_id) == (1, 1, results[0].id)
+    else:
+        assert record.status is KnowledgeReferralStatus.NO_ANSWER and record.generation == 1
+        assert (entries, audits) == (0, 0)

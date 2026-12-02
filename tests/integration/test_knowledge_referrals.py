@@ -889,3 +889,248 @@ async def test_unbound_follow_up_never_creates_referral(factory, text, unit) -> 
     await _run_final(factory, _Assistant(decision), message)
     assert await _referrals(factory) == []
     assert await _jobs(factory, HANDOFF_CARD_JOB_TYPE) == []
+
+
+# ---- 1.80.0 管理员自己填写答案入库（资料核实手填 Spec 2026-12-02） ----
+
+
+async def _manual_ready(factory, status: str) -> int:
+    """准备一条可手填的转交，返回页面当时携带的代次。
+
+    pending：刚转交、没点过整理（代次 0）；no_answer：点整理时没有管家消息（代次 1）；
+    draft_failed：冻结了一条寒暄后草稿失败（代次 1，冻结来源非空，用来验证手填会清掉它）。
+    """
+    replies = ("稍等",) if status == "draft_failed" else ()
+    await _referral_with_staff_replies(factory, *replies)
+    if status == "pending":
+        return 0
+    async with factory() as session:
+        await KnowledgeAdminService(session).start_referral_draft(1, employee_id=None)  # type: ignore[arg-type]
+    if status == "draft_failed":
+        async with factory() as session:
+            assert await SQLAlchemyKnowledgeReferralRepository(session).finish_draft(
+                1, generation=1, status=KnowledgeReferralStatus.DRAFT_FAILED,
+            )
+            await session.commit()
+    return 1
+
+
+async def _clear_customer(factory) -> None:
+    """把转交所在客户标为测试号并清空，复现「已清空」。"""
+    async with factory() as session:
+        conversation = await session.get(Conversation, 1)
+        tag = CustomerTag(name=TEST_ACCOUNT_TAG, is_active=True)
+        session.add(tag)
+        await session.flush()
+        session.add(CustomerTagLink(customer_id=conversation.customer_id, tag_id=tag.id))
+        await session.flush()
+        await SQLAlchemyCustomerRepository(session).clear_test_customer_data(
+            conversation.customer_id, administrator_id=None  # type: ignore[arg-type]
+        )
+        await session.commit()
+
+
+async def _manual_audits(factory) -> list[Any]:
+    """手填入库成功审计。"""
+    from homestay_bot.domain.models import AuditLog
+
+    async with factory() as session:
+        return list((await session.scalars(
+            select(AuditLog).where(AuditLog.action == "knowledge_referral.convert_manual")
+        )).all())
+
+
+async def _entry_count(factory) -> int:
+    """知识条数。"""
+    async with factory() as session:
+        return int(await session.scalar(select(func.count()).select_from(KnowledgeEntry)) or 0)
+
+
+@pytest.mark.parametrize("status", ["pending", "no_answer", "draft_failed"])
+@pytest.mark.asyncio
+async def test_manual_answer_creates_enabled_knowledge_from_each_open_status(
+    factory, status
+) -> None:
+    """三种可手填状态都能直接入库：启用知识、转交已入库带编号、草稿与冻结来源清空、原消息保留、
+    审计只记编号。"""
+    generation = await _manual_ready(factory, status)
+    async with factory() as session:
+        messages_before = await session.scalar(select(func.count()).select_from(Message))
+        entry = await KnowledgeAdminService(session).convert_referral_manually(
+            1, None, generation=generation,  # type: ignore[arg-type]
+            **_convert_fields(scope="property", property_id=401),
+        )
+    assert entry.is_enabled and entry.property_id == 401
+    assert entry.answer_zh == "健身房每天早上七点开门。"
+    [referral] = await _referrals(factory)
+    assert referral.status is KnowledgeReferralStatus.CONVERTED
+    assert referral.knowledge_entry_id == entry.id
+    assert referral.draft is None and referral.source_message_ids == []
+    async with factory() as session:
+        assert await session.scalar(select(func.count()).select_from(Message)) == messages_before
+    [audit] = await _manual_audits(factory)
+    assert audit.details == {"referral_id": 1, "knowledge_entry_id": entry.id}
+
+
+@pytest.mark.parametrize("case", ["drafted", "drafting", "closed", "cleared", "converted", "stale"])
+@pytest.mark.asyncio
+async def test_manual_answer_refuses_changed_records_without_writes(factory, case) -> None:
+    """已整理（须走草稿审核）、整理中、已关闭、已清空、已入库、代次过期：一律按「已变化」拒绝，
+    不建知识、不记手填审计。"""
+    from homestay_bot.routes.knowledge import ReferralChangedError
+
+    generation = 0
+    if case == "drafted":
+        await _drafted(factory)
+        generation = 1
+    elif case == "drafting":
+        await _referral_with_staff_replies(factory, "健身房每天早上七点开门")
+        async with factory() as session:
+            await KnowledgeAdminService(session).start_referral_draft(1, employee_id=None)  # type: ignore[arg-type]
+        generation = 1
+    else:
+        await _manual_ready(factory, "pending")
+        if case == "closed":
+            async with factory() as session:
+                await KnowledgeAdminService(session).close_referral(1, employee_id=None)  # type: ignore[arg-type]
+        elif case == "cleared":
+            await _clear_customer(factory)
+        elif case == "converted":
+            async with factory() as session:
+                await KnowledgeAdminService(session).convert_referral_manually(
+                    1, None, generation=0, **_convert_fields(),  # type: ignore[arg-type]
+                )
+        else:  # 另一位管理员点了整理草稿，页面还停在第 0 代。
+            async with factory() as session:
+                await KnowledgeAdminService(session).start_referral_draft(1, employee_id=None)  # type: ignore[arg-type]
+    before_entries = await _entry_count(factory)
+    before_audits = len(await _manual_audits(factory))
+    before = (await _referrals(factory))[0]
+    async with factory() as session:
+        with pytest.raises(ReferralChangedError):
+            await KnowledgeAdminService(session).convert_referral_manually(
+                1, None, generation=generation, **_convert_fields(),  # type: ignore[arg-type]
+            )
+    after = (await _referrals(factory))[0]
+    assert await _entry_count(factory) == before_entries
+    assert len(await _manual_audits(factory)) == before_audits
+    assert (after.status, after.generation) == (before.status, before.generation)
+
+
+@pytest.mark.parametrize("field", ["category", "question_zh", "answer_zh"])
+@pytest.mark.asyncio
+async def test_blank_chinese_is_refused_on_both_conversion_paths(factory, field) -> None:
+    """其他字段合法、某项中文全是空白：手填与草稿入库都按字段错误拒绝（不是「已变化」），
+    不留知识；手填记录仍可修正后提交。"""
+    from homestay_bot.routes.knowledge import ReferralChangedError
+
+    await _manual_ready(factory, "pending")
+    async with factory() as session:
+        with pytest.raises(KnowledgeFormError, match="不能只填空格") as refused:
+            await KnowledgeAdminService(session).convert_referral_manually(
+                1, None, generation=0, **_convert_fields(**{field: "   "}),  # type: ignore[arg-type]
+            )
+    assert not isinstance(refused.value, ReferralChangedError)
+    assert await _entry_count(factory) == 0 and await _manual_audits(factory) == []
+    assert (await _referrals(factory))[0].status is KnowledgeReferralStatus.PENDING
+    async with factory() as session:
+        await KnowledgeAdminService(session).convert_referral_manually(
+            1, None, generation=0, **_convert_fields(),  # type: ignore[arg-type]
+        )
+    assert await _entry_count(factory) == 1
+
+
+@pytest.mark.asyncio
+async def test_blank_answer_edited_into_model_draft_is_refused(factory) -> None:
+    """旧草稿入库路径：管理员把草稿答案改成全空白，现在同样被拒（此前会建出没有中文答案的启用知识）。"""
+    await _drafted(factory)
+    async with factory() as session:
+        with pytest.raises(KnowledgeFormError, match="不能只填空格"):
+            await KnowledgeAdminService(session).convert_referral(
+                1, None, generation=1, reviewed=True,  # type: ignore[arg-type]
+                **_convert_fields(answer_zh="   "),
+            )
+    assert await _entry_count(factory) == 0
+    assert (await _referrals(factory))[0].status is KnowledgeReferralStatus.DRAFTED
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"answer_zh": "详情见 https://example.com/parking"},
+        {"keywords": ['Wi-Fi password: "A1! SYNTHETIC_MANUAL_TAIL"']},
+        {"answer_en": ""},
+    ],
+)
+@pytest.mark.asyncio
+async def test_manual_answer_uses_the_same_content_checks(factory, overrides) -> None:
+    """含链接、关键词含凭据、启用却缺英文：与草稿入库同口径拒绝，不留知识。"""
+    await _manual_ready(factory, "no_answer")
+    async with factory() as session:
+        with pytest.raises(KnowledgeFormError):
+            await KnowledgeAdminService(session).convert_referral_manually(
+                1, None, generation=1, **_convert_fields(**overrides),  # type: ignore[arg-type]
+            )
+    assert await _entry_count(factory) == 0
+    assert (await _referrals(factory))[0].status is KnowledgeReferralStatus.NO_ANSWER
+
+
+@pytest.mark.asyncio
+async def test_sensitive_referral_accepts_a_clean_reusable_answer(factory) -> None:
+    """原问带敏感标记不挡手填：只要提交内容本身干净、可复用，就能入库。"""
+    await _manual_ready(factory, "pending")
+    async with factory() as session:
+        referral = await session.get(KnowledgeReferral, 1)
+        referral.sensitive = True
+        await session.commit()
+        entry = await KnowledgeAdminService(session).convert_referral_manually(
+            1, None, generation=0, **_convert_fields(),  # type: ignore[arg-type]
+        )
+    assert entry.is_enabled
+
+
+@pytest.mark.asyncio
+async def test_late_draft_write_back_after_manual_answer_is_discarded(factory) -> None:
+    """草稿失败后手填入库，再来一次同代次的迟到写回：写不进来，记录仍是手填结果。"""
+    await _manual_ready(factory, "draft_failed")
+    async with factory() as session:
+        await KnowledgeAdminService(session).convert_referral_manually(
+            1, None, generation=1, **_convert_fields(),  # type: ignore[arg-type]
+        )
+    async with factory() as session:
+        written = await SQLAlchemyKnowledgeReferralRepository(session).finish_draft(
+            1, generation=1, status=KnowledgeReferralStatus.DRAFTED, draft={"answer_zh": "迟到"},
+        )
+        await session.commit()
+    [referral] = await _referrals(factory)
+    assert written is False
+    assert referral.status is KnowledgeReferralStatus.CONVERTED and referral.draft is None
+
+
+@pytest.mark.asyncio
+async def test_manual_answer_failure_after_claim_rolls_everything_back(
+    factory, monkeypatch
+) -> None:
+    """取得入库资格后、写成功审计时出错：状态、知识、审计一并回滚，之后可以重新提交。"""
+    await _manual_ready(factory, "pending")
+    original = KnowledgeAdminService._add_referral_audit
+
+    def broken(self, *args, **kwargs):
+        raise RuntimeError("synthetic audit failure")
+
+    monkeypatch.setattr(KnowledgeAdminService, "_add_referral_audit", broken)
+    async with factory() as session:
+        with pytest.raises(RuntimeError):
+            await KnowledgeAdminService(session).convert_referral_manually(
+                1, None, generation=0, **_convert_fields(),  # type: ignore[arg-type]
+            )
+    assert await _entry_count(factory) == 0 and await _manual_audits(factory) == []
+    [referral] = await _referrals(factory)
+    assert referral.status is KnowledgeReferralStatus.PENDING
+    assert referral.knowledge_entry_id is None
+    monkeypatch.setattr(KnowledgeAdminService, "_add_referral_audit", original)
+    async with factory() as session:
+        await KnowledgeAdminService(session).convert_referral_manually(
+            1, None, generation=0, **_convert_fields(),  # type: ignore[arg-type]
+        )
+    assert await _entry_count(factory) == 1 and len(await _manual_audits(factory)) == 1

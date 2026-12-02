@@ -1,7 +1,8 @@
 """资料核实后台视图（修复 Spec 2026-10-08 fix2 §2.6(3)(5)），仅管理员，沿用知识库登录与 CSRF。
 
 列表显示待处理数量与「管家已回复 N 条」；详情并列展示净化后的原问、房源、管家原文、草稿与
-依据片段。操作：整理草稿、入库（必须点选范围并勾选「已核对」）、关闭不入库（30 天抑制）。
+依据片段。操作：整理草稿、入库（必须点选范围并勾选「已核对」）、管理员自己填写答案入库
+（待处理、没找到答案、草稿失败，手填 Spec 2026-12-02）、关闭不入库（30 天抑制）。
 """
 
 from types import SimpleNamespace
@@ -11,8 +12,10 @@ from fastapi import APIRouter, Form, HTTPException, Query, Request, Response, st
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from homestay_bot.domain.enums import KnowledgeReferralStatus
+from homestay_bot.repositories.knowledge_referrals import MANUAL_ANSWER_STATUSES
 from homestay_bot.routes.knowledge import (
     KnowledgeFormError,
+    ReferralChangedError,
     _consume_csrf,
     _fields,
     _form_error_response,
@@ -92,8 +95,13 @@ async def _render_detail(
     status_code: int = status.HTTP_200_OK,
     error: str | None = None,
     submitted: SimpleNamespace | None = None,
+    submitted_form: str | None = None,
 ) -> Response:
-    """渲染详情；入库失败时回填刚提交的内容（失败保留输入）。"""
+    """渲染详情；字段填错时只把刚提交的内容回填到提交它的那张表单（draft 或 manual）。
+
+    记录已变化（`ReferralChangedError`）时调用方不传 `submitted`：按最新记录渲染并丢弃旧提交
+    （手填 Spec M2，Codex R2）。
+    """
     await _require_admin(request)
     service = _get_service(request)
     try:
@@ -109,6 +117,8 @@ async def _render_detail(
             "referral": detail.referral,
             "draft": detail.referral.draft or {},
             "submitted": submitted,
+            "submitted_form": submitted_form if submitted is not None else None,
+            "manual_statuses": MANUAL_ANSWER_STATUSES,
             "properties": await service.list_properties(),
             "status_labels": STATUS_LABELS,
             "statuses": KnowledgeReferralStatus,
@@ -176,23 +186,11 @@ async def convert(
         "question_en": question_en, "answer_en": answer_en, "keywords": keywords,
         "valid_from": valid_from, "valid_until": valid_until,
     }
-    submitted = SimpleNamespace(
-        **raw,
-        keywords_list=_word_list(keywords) or [],
-        scope_choice=scope_choice,
-        property_id=int(property_id) if property_id.strip().isdigit() else None,
-        reviewed=reviewed == "1",
+    submitted = _submitted(
+        raw, scope_choice, property_id, generation=generation, reviewed=reviewed == "1"
     )
     try:
-        if scope_choice not in {"property", "global"}:
-            raise KnowledgeFormError("请选择「仅此房间」或「全店」")
-        if scope_choice == "property" and not property_id.strip():
-            raise KnowledgeFormError("选择「仅此房间」时请选定房间")
-        fields = _fields(
-            **raw,
-            scope=scope_choice,
-            property_id=property_id if scope_choice == "property" else "",
-        )
+        fields = _answer_fields(raw, scope_choice, property_id)
         await _get_service(request).convert_referral(
             referral_id,
             employee_id,
@@ -203,16 +201,112 @@ async def convert(
     except LookupError as error:
         raise HTTPException(status_code=404, detail="资料核实不存在") from error
     except KnowledgeFormError as error:
-        _form_error_response(request, error)
-        return await _render_detail(
-            request,
-            referral_id,
-            status_code=error.status_code,
-            error=str(error),
-            submitted=submitted,
-        )
+        return await _render_refusal(request, referral_id, error, submitted, "draft")
     set_page_notice(request, "已入库并启用。")
     return _redirect_detail(referral_id)
+
+
+@router.post("/{referral_id}/manual")
+async def convert_manually(
+    request: Request,
+    referral_id: int,
+    generation: int = Form(ge=0),
+    scope_choice: str = Form("", max_length=16),
+    property_id: str = Form("", max_length=20),
+    # 不在表单层强制非空：去空白后的必填与英文由服务层统一拒绝，页面得到可读 422 并保留输入。
+    category: str = Form("", max_length=64),
+    question_zh: str = Form("", max_length=500),
+    answer_zh: str = Form("", max_length=10_000),
+    question_en: str = Form("", max_length=500),
+    answer_en: str = Form("", max_length=10_000),
+    keywords: str = Form("", max_length=1000),
+    valid_from: str = Form("", max_length=10),
+    valid_until: str = Form("", max_length=10),
+    csrf_token: str = Form(min_length=1, max_length=128),
+) -> Response:
+    """管理员自己填写答案入库（手填 Spec M2）：不要求「已核对」勾选（用户裁决 D4）。"""
+    employee_id = await _require_admin(request)
+    await _consume_csrf(request, csrf_token)
+    raw: dict[str, Any] = {
+        "category": category, "question_zh": question_zh, "answer_zh": answer_zh,
+        "question_en": question_en, "answer_en": answer_en, "keywords": keywords,
+        "valid_from": valid_from, "valid_until": valid_until,
+    }
+    submitted = _submitted(
+        raw, scope_choice, property_id, generation=generation, reviewed=False
+    )
+    try:
+        fields = _answer_fields(raw, scope_choice, property_id)
+        await _get_service(request).convert_referral_manually(
+            referral_id, employee_id, generation=generation, **fields,
+        )
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail="资料核实不存在") from error
+    except KnowledgeFormError as error:
+        return await _render_refusal(request, referral_id, error, submitted, "manual")
+    set_page_notice(request, "已启用，可在所选范围及有效期内用于回答。")
+    return _redirect_detail(referral_id)
+
+
+def _submitted(
+    raw: dict[str, Any],
+    scope_choice: str,
+    property_id: str,
+    *,
+    generation: int,
+    reviewed: bool,
+) -> SimpleNamespace:
+    """失败回填用的原始提交值。
+
+    关键词同时给出列表与逗号文本，供两张表单共用的模板宏读取；带上提交时的代次，模板只在它
+    等于最新代次时回填，范围选错恰逢记录换代时旧答案也进不了新代次表单（Codex R2）。
+    """
+    keywords_list = _word_list(str(raw["keywords"])) or []
+    return SimpleNamespace(
+        **raw,
+        generation=generation,
+        keywords_list=keywords_list,
+        keywords_text=",".join(keywords_list),
+        scope_choice=scope_choice,
+        property_id=int(property_id) if property_id.strip().isdigit() else None,
+        reviewed=reviewed,
+    )
+
+
+def _answer_fields(raw: dict[str, Any], scope_choice: str, property_id: str) -> dict[str, Any]:
+    """把两条入库表单的范围选择映射为知识字段；没有默认范围，「仅此房间」必须选房间。"""
+    if scope_choice not in {"property", "global"}:
+        raise KnowledgeFormError("请选择「仅此房间」或「全店」")
+    if scope_choice == "property" and not property_id.strip():
+        raise KnowledgeFormError("选择「仅此房间」时请选定房间")
+    return _fields(
+        **raw,
+        scope=scope_choice,
+        property_id=property_id if scope_choice == "property" else "",
+    )
+
+
+async def _render_refusal(
+    request: Request,
+    referral_id: int,
+    error: KnowledgeFormError,
+    submitted: SimpleNamespace,
+    form: str,
+) -> Response:
+    """入库被拒的页面回显：字段错误回填原表单；记录已变化则按最新记录渲染、丢弃旧提交。"""
+    _form_error_response(request, error)
+    if isinstance(error, ReferralChangedError):
+        return await _render_detail(
+            request, referral_id, status_code=error.status_code, error=str(error)
+        )
+    return await _render_detail(
+        request,
+        referral_id,
+        status_code=error.status_code,
+        error=str(error),
+        submitted=submitted,
+        submitted_form=form,
+    )
 
 
 @router.post("/{referral_id}/close")
