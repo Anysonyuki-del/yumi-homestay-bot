@@ -1,7 +1,7 @@
 #AOCI-ROOT-MANIFEST: 1
 #Format-Version: cognition-volumes/v1
 #Locale: zh-CN
-#Project: homestay-bot
-#Global-Invariants: -
+#Project: YuMi 民宿客服与运营系统。FastAPI 后端接入企业微信微信客服、DeepSeek 与 Hostex/百居易，提供客人问答与人工接管、审核知识、预订审批、客户档案、保洁及入住凭证流程。员工通过 Web 后台与桌面、安卓壳操作，客人也可通过微信小程序查看入住指南和房间介绍。
+#Global-Invariants: 实时房态与价格只信 Hostex/百居易，退款、赔偿、定价和真实建单须人工授权并经确定性安全门。审核知识向量默认关闭，启用前须已知安全用例全过、新独立留出集验收、真实查询 P95≤1.5 秒。人工整批清理须等锁并在锁内复核，墓碑用业务去重键，附件清理用独立摘要键。保留客人正文、日志或明文资料时仍须模型前脱敏、凭证安全校验、日志与配置展示密钥打码，已清资料无法从现库恢复。清空测试资料只抹消息内容并标记，保留消息行和平台编号防重放。测试标签只给确认过的测试账号，误标后清空真实资料只能靠备份恢复。冻结历史迁移：0005 执行字段仅待确认和取消豁免，禁止按现 ORM 改写或把密码、指引密文改成明文，降级不清私有文件。0020 每客户每主题仅一条 ACTIVE，无批准审计的历史 ACTIVE 降为候选，降级不还原旧状态或确认时间。0023 删除审批明文列不可逆，升级前备份，回滚须恢复该库备份并切回旧镜像，禁止补空列冒充恢复。0029 冻结分类词表，禁止导入运行时规则。0030 住宿确认 JSON 仅为快照，绑定当前提示和后续客人消息，读时复核归属、订单状态与日期，旧提示重放不得撤销新确认。
 #Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
 #Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled

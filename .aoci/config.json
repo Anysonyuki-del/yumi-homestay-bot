@@ -38,7 +38,7 @@
   "line_ending_tolerance": true,
   "cognition_refresh_threshold": 30,
   "overview_delivery": {
-    "chunk_tokens": 7000
+    "chunk_tokens": 8000
   },
   "managed_scope": {
     "version": "managed-scope-policy/v2",
@@ -126,6 +126,61 @@
         "created_by": "aoci-init",
         "order": 106,
         "enabled": true
+      },
+      {
+        "rule_id": "exclude-docs-reviews",
+        "action": "exclude",
+        "pattern": "docs/reviews",
+        "pattern_kind": "directory",
+        "reason": "历史评审报告、复现脚本与测试原始输出，非当前代码事实",
+        "source": "user",
+        "created_by": "human",
+        "order": 10,
+        "enabled": true
+      },
+      {
+        "rule_id": "exclude-docs-releases",
+        "action": "exclude",
+        "pattern": "docs/releases",
+        "pattern_kind": "directory",
+        "reason": "历史版本发布记录，版本变更以 CHANGELOG.md 与当前代码为准",
+        "source": "user",
+        "created_by": "human",
+        "order": 11,
+        "enabled": true
+      },
+      {
+        "rule_id": "exclude-tasks",
+        "action": "exclude",
+        "pattern": "tasks",
+        "pattern_kind": "directory",
+        "reason": "历史任务与交接记录，非代码事实",
+        "source": "user",
+        "created_by": "human",
+        "order": 12,
+        "enabled": true
+      },
+      {
+        "rule_id": "exclude-docs-specs",
+        "action": "exclude",
+        "pattern": "docs/specs",
+        "pattern_kind": "directory",
+        "reason": "历史功能规格文档，活约束已并入 Root 与代码条目；未上线新 spec 可按 order\u003e=30 加单文件 index 白名单",
+        "source": "user",
+        "created_by": "human",
+        "order": 20,
+        "enabled": true
+      },
+      {
+        "rule_id": "observe-migrations-versions",
+        "action": "observe",
+        "pattern": "migrations/versions",
+        "pattern_kind": "directory",
+        "reason": "历史 Alembic 迁移脚本降级为 observe 追踪篡改，保持 review_required 告警，不占 Whole-Index 体积",
+        "source": "user",
+        "created_by": "human",
+        "order": 21,
+        "enabled": true
       }
     ]
   },
@@ -133,9 +188,9 @@
     "version": "cognition-budget-policy/v1",
     "mode": "enforce",
     "whole_index": {
-      "target_tokens": 200000,
-      "warning_tokens": 300000,
-      "max_tokens": 400000
+      "target_tokens": 75000,
+      "warning_tokens": 90000,
+      "max_tokens": 115000
     },
     "r": [
       {

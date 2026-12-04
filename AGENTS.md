@@ -146,3 +146,6 @@ Entry 的语义必须来自模型对真实证据的理解。不得仅依据路�
 
 不预加载、不猜测，也不自行重建这些专项流程。平台调用方式、请求格式、批次上限、审批规则、索引格式细节和恢复步骤由对应Guide、工具说明、模型Prompt和CLI帮助按需提供。
 <!-- aoci:end -->
+
+- 历史评审（`docs/reviews/`）、发布记录（`docs/releases/`）、功能规格（`docs/specs/`）与任务清单（`tasks/`）已移出 AOCI 索引，按需用 `rg` 检索。
+- 数据库迁移脚本（`migrations/versions/`）已转为 `observe`。按需用 `alembic heads` 查看当前代码的迁移头，或直接查目录核对迁移链。
