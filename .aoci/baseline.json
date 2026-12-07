@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-05T09:00:05Z",
-  "updated_at": "2026-12-07T18:06:14Z",
+  "updated_at": "2026-12-07T18:25:43Z",
   "files": {
     ".codex/hooks.json": {
       "role": "index",
@@ -71,9 +71,9 @@
     },
     "CHANGELOG.md": {
       "role": "index",
-      "sha256": "2f09e071246ac6b91ca5fd5936a2c23cab66604bca65adbd0db344b930cd97a1",
-      "size": 221002,
-      "normalized_sha256": "2f09e071246ac6b91ca5fd5936a2c23cab66604bca65adbd0db344b930cd97a1"
+      "sha256": "76e01345ebd17d55fc91bbea178c50995c088a78ddfb9fea509f9c5d896a57f1",
+      "size": 222583,
+      "normalized_sha256": "76e01345ebd17d55fc91bbea178c50995c088a78ddfb9fea509f9c5d896a57f1"
     },
     "DESIGN.md": {
       "role": "index",
@@ -119,9 +119,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "f9250e1b1faf602807e0a58074df1ad258625e87ef10b2db1e80009799844093",
-      "size": 188299,
-      "normalized_sha256": "f9250e1b1faf602807e0a58074df1ad258625e87ef10b2db1e80009799844093"
+      "sha256": "47ed6e92df2a9635e56f3fdaa4700f01bfa8e56cb978ea85fad965cf16fa4f4c",
+      "size": 188311,
+      "normalized_sha256": "47ed6e92df2a9635e56f3fdaa4700f01bfa8e56cb978ea85fad965cf16fa4f4c"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1292,9 +1292,9 @@
     },
     "pyproject.toml": {
       "role": "index",
-      "sha256": "8f403a762f8207ed885390516fd520a9a3ffa451cd58717068ae355e9240a638",
+      "sha256": "8da45525bc3740aedaa7f4295526c778aa20cb26223b1457bba646ba3db4df01",
       "size": 1284,
-      "normalized_sha256": "8f403a762f8207ed885390516fd520a9a3ffa451cd58717068ae355e9240a638"
+      "normalized_sha256": "8da45525bc3740aedaa7f4295526c778aa20cb26223b1457bba646ba3db4df01"
     },
     "requirements.lock": {
       "role": "index",
