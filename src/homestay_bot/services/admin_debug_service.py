@@ -10,9 +10,10 @@ import functools
 import hashlib
 import logging
 import re
+import time
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal, Protocol
@@ -27,7 +28,11 @@ from homestay_bot.integrations.deepseek_client import (
     _main_system_prompt,
 )
 from homestay_bot.services.context_retention import CustomerModelContext
-from homestay_bot.services.final_reply import FinalReply, compose_final_reply
+from homestay_bot.services.final_reply import (
+    FinalReply,
+    compose_final_reply,
+    compose_pre_model_reply,
+)
 from homestay_bot.services.guest_reply_policy import (
     _INTERNAL_TERM,
     contains_sensitive_guest_text,
@@ -36,7 +41,12 @@ from homestay_bot.services.guest_reply_policy import (
 )
 from homestay_bot.services.sensitive_text import _REDACTION_RULES
 from homestay_bot.services.stay_date_range import validate_stay_date_range
-from homestay_bot.services.turn_plan import PLAN_KINDS, PLANNER_PROMPT_ZH
+from homestay_bot.services.turn_plan import (
+    PLAN_KINDS,
+    PLANNER_PROMPT_ZH,
+    PlanOutcome,
+    failed_plan,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +110,7 @@ HANDOFF_REASON_LABELS: dict[str, str] = {
     "complaint": "投诉",
     "early_check_in": "提前入住",
     "agitated": "客人情绪激动",
+    "manual_request_or_media": "客人要求人工",
     **{f"emergency:{code}": f"紧急事件：{label}" for code, label in _HAZARD_LABELS.items()},
 }
 _HANDOFF_FALLBACK = "需人工接管（已归类）"
@@ -645,6 +656,8 @@ def _simulated_action(composed: FinalReply) -> str | None:
     if composed.route == "emergency":
         return "仅模拟：发送固定安全提示、切换人工并通知值班管家；未实际写入或发送。"
     prefix = "先发可能危险的避险提醒并通知管家，" if composed.prefix else ""
+    if composed.route == "complaint":
+        return f"仅模拟：{prefix}切换人工、通知值班管家并登记客诉分析；未实际写入或发送。"
     resolution = composed.resolution
     if resolution.register:
         what = "登记维修请求并提交管家通知" if composed.route == "facility" else (
@@ -658,6 +671,15 @@ def _simulated_action(composed: FinalReply) -> str | None:
     if prefix:
         return f"仅模拟：{prefix.rstrip('，')}；未实际写入或发送。"
     return None
+
+
+def _handoff_label(risk: str | None) -> str | None:
+    """接管理由的固定标签；模型前客诉的理由带细分（complaint:xxx），统一显示为投诉。"""
+    if not risk:
+        return None
+    if risk.startswith("complaint:"):
+        return HANDOFF_REASON_LABELS["complaint"]
+    return HANDOFF_REASON_LABELS.get(risk, _HANDOFF_FALLBACK)
 
 
 def _intent_label(intent: str, plan: DebugPlanSummary) -> str:
@@ -933,6 +955,33 @@ class AdminDebugService:
                 assistant = getattr(bundle, "debug_assistant", None)
                 if assistant is None:
                     raise RuntimeError("调试预览未装配只读 assistant")
+
+                async def plan_turn() -> PlanOutcome:
+                    """软判定复核用的规划，与生产 `_plan_with_released_lock` 同一入口。"""
+                    planner = getattr(assistant, "plan_turn", None)
+                    if planner is None:
+                        return failed_plan(masked_question, "planning_unavailable")
+                    started = time.monotonic()
+                    try:
+                        outcome: PlanOutcome = await planner(
+                            text=masked_question, language=command.language
+                        )
+                    finally:
+                        record_stage("plan", int((time.monotonic() - started) * 1000))
+                    return outcome
+
+                # 先走生产在主模型之前的分流（紧急、客诉、转人工、无关）：命中时生产不调用
+                # 主模型，预览同样不调；软判定已规划时把计划交给主模型复用，与生产最终作业一致。
+                pre_reply, turn_plan, warning = await compose_pre_model_reply(
+                    masked_question, command.language, plan_turn
+                )
+                if pre_reply is not None:
+                    intent = pre_reply.route
+                    succeeded = True
+                    return await self._fixed_route_result(
+                        command, context, bundle, pre_reply, turn_plan,
+                        masked_question, input_redacted, stages,
+                    )
                 decision = await assistant.respond(
                     guest_identifier="admin-debug",
                     language=command.language,
@@ -946,6 +995,7 @@ class AdminDebugService:
                     ),
                     tool_trace_sink=traces.append,
                     stage_timing_sink=record_stage,
+                    turn_plan=turn_plan,
                 )
                 intent = normalize_debug_intent(decision.intent)
                 succeeded = True
@@ -955,17 +1005,21 @@ class AdminDebugService:
                 parts = tuple(decision.reply_parts)
                 composed = compose_final_reply(decision, masked_question, command.language)
                 risk = composed.handoff_reason
+                # 生产在模型前已单独发出的避险提醒排最前；计划危险的提醒（若有）紧随其后。
+                lead_messages = (_sanitize_debug_outbound(warning),) if warning else ()
                 # 先净化完整回复再拆气泡：按字节拆分可能把跨界凭据切成两半逃过检测。
                 safe_reply = _sanitize_debug_outbound(composed.final)
                 # 可能危险的避险提醒在生产是先行单独发出的一条，预览同样单列为第一个气泡。
                 prefix_messages = (
                     (_sanitize_debug_outbound(composed.prefix),) if composed.prefix else ()
                 )
-                guest_messages = prefix_messages + tuple(
+                guest_messages = lead_messages + prefix_messages + tuple(
                     _sanitize_debug_outbound(message)
                     for message in split_guest_reply(safe_reply, command.language)
                 )
-                simulated_action = _simulated_action(composed)
+                simulated_action = _simulated_action(
+                    replace(composed, prefix=composed.prefix or warning)
+                )
                 stage_timings, total_stage_ms = _project_stage_timings(stages)
                 room_numbers = await self._properties.list_debug_room_numbers()
                 plan_summary = _project_plan(decision.turn_plan, room_numbers)
@@ -1002,9 +1056,7 @@ class AdminDebugService:
                         else None
                     ),
                     handoff_required=bool(risk),
-                    handoff_label=(
-                        HANDOFF_REASON_LABELS.get(risk, _HANDOFF_FALLBACK) if risk else None
-                    ),
+                    handoff_label=_handoff_label(risk),
                     facility_scope_label=(
                         _FACILITY_SCOPE_LABELS.get(facility.scope) if facility else None
                     ),
@@ -1030,6 +1082,61 @@ class AdminDebugService:
             except Exception as error:
                 # 审计存储故障不能覆盖模型结果或原始业务异常，且日志只保留类型。
                 logger.warning("管理员调试审计失败：error_type=%s", type(error).__name__)
+
+    async def _fixed_route_result(
+        self,
+        command: DebugPreviewCommand,
+        context: _ValidatedContext,
+        bundle: Any,
+        composed: FinalReply,
+        turn_plan: PlanOutcome | None,
+        masked_question: str,
+        input_redacted: bool,
+        stages: list[tuple[str, int]],
+    ) -> DebugPreviewResult:
+        """模型前固定路由的预览：正文、气泡与动作说明都来自共用镜像，没有模型字段可展示。"""
+        safe_reply = _sanitize_debug_outbound(composed.final)
+        # 合并阶段变体判为可能危险时，生产先单独发避险提醒，再发这条固定话术。
+        prefix_messages = (
+            (_sanitize_debug_outbound(composed.prefix),) if composed.prefix else ()
+        )
+        guest_messages = prefix_messages + tuple(
+            _sanitize_debug_outbound(message)
+            for message in split_guest_reply(safe_reply, command.language)
+        )
+        stage_timings, total_stage_ms = _project_stage_timings(stages)
+        room_numbers = await self._properties.list_debug_room_numbers()
+        plan_summary = _project_plan(turn_plan, room_numbers)
+        selected = context.selected
+        risk = composed.handoff_reason
+        return DebugPreviewResult(
+            reply_text=safe_reply,
+            guest_messages=guest_messages,
+            simulated_action=_simulated_action(composed),
+            intent=composed.route,
+            intent_label=_intent_label(composed.route, plan_summary),
+            # 本地确定性规则命中，不是模型自评。
+            confidence=1.0,
+            knowledge_gap=False,
+            tool_trace=(),
+            selected_property_id=selected.id if selected else None,
+            selected_property_title=selected.title if selected else None,
+            check_in_date=context.check_in_date,
+            check_out_date=context.check_out_date,
+            staff_confirmation_required=False,
+            faq_candidate=False,
+            faq_candidate_id=None,
+            revision=int(bundle.revision),
+            echoed_question=_sanitize_debug_outbound(masked_question),
+            input_redacted=input_redacted,
+            customer_mode=command.customer_mode,
+            customer_mode_label=CUSTOMER_MODE_LABELS[command.customer_mode],
+            handoff_required=bool(risk),
+            handoff_label=_handoff_label(risk),
+            stage_timings=stage_timings,
+            total_stage_ms=total_stage_ms,
+            plan_summary=plan_summary,
+        )
 
     async def list_properties(self) -> tuple[DebugProperty, ...]:
         """返回表单可选的启用房源安全投影。"""

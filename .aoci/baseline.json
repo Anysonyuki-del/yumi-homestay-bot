@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-05T09:00:05Z",
-  "updated_at": "2026-12-07T19:07:56Z",
+  "updated_at": "2026-12-07T23:42:22Z",
   "files": {
     ".codex/hooks.json": {
       "role": "index",
@@ -71,9 +71,9 @@
     },
     "CHANGELOG.md": {
       "role": "index",
-      "sha256": "6f461e47270f6d2d1308db8c86cf80b081f8d8e7fafd418e85660970031108d6",
-      "size": 224138,
-      "normalized_sha256": "6f461e47270f6d2d1308db8c86cf80b081f8d8e7fafd418e85660970031108d6"
+      "sha256": "f0c552ca30f31630a4d5bb597738f506c209f0c212df90a981f1ed90987b9612",
+      "size": 225608,
+      "normalized_sha256": "f0c552ca30f31630a4d5bb597738f506c209f0c212df90a981f1ed90987b9612"
     },
     "DESIGN.md": {
       "role": "index",
@@ -119,9 +119,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "97918e9ce23a0063acc4f455df7e69ec7ca5f15896a7b93a50038b4b77750c9c",
-      "size": 189807,
-      "normalized_sha256": "97918e9ce23a0063acc4f455df7e69ec7ca5f15896a7b93a50038b4b77750c9c"
+      "sha256": "480031beb8c0998fca03a8408d13b9c133cb19596c96191a4dc606188e6327dd",
+      "size": 190286,
+      "normalized_sha256": "480031beb8c0998fca03a8408d13b9c133cb19596c96191a4dc606188e6327dd"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1292,9 +1292,9 @@
     },
     "pyproject.toml": {
       "role": "index",
-      "sha256": "8ee604fe4b7dd22f5f652ed82ce439e156bda8062517dfd3acf3833d12974544",
+      "sha256": "5f5eea24649c6934da2e21781699c2a93ad140979cfb86bb95c4172a930a4b5d",
       "size": 1284,
-      "normalized_sha256": "8ee604fe4b7dd22f5f652ed82ce439e156bda8062517dfd3acf3833d12974544"
+      "normalized_sha256": "5f5eea24649c6934da2e21781699c2a93ad140979cfb86bb95c4172a930a4b5d"
     },
     "requirements.lock": {
       "role": "index",
@@ -1790,9 +1790,9 @@
     },
     "src/homestay_bot/services/admin_debug_service.py": {
       "role": "index",
-      "sha256": "a5f03559586a307d201ba2ab8abdde05af1718ca4e6daaa91e8bfd04352ee932",
-      "size": 46703,
-      "normalized_sha256": "a5f03559586a307d201ba2ab8abdde05af1718ca4e6daaa91e8bfd04352ee932"
+      "sha256": "62ea9814b1f9210db0df9b6677c6d78106dbe50e6686edf4b36180811cbc662a",
+      "size": 51681,
+      "normalized_sha256": "62ea9814b1f9210db0df9b6677c6d78106dbe50e6686edf4b36180811cbc662a"
     },
     "src/homestay_bot/services/admin_diagnostics_service.py": {
       "role": "index",
@@ -1880,9 +1880,9 @@
     },
     "src/homestay_bot/services/conversation_service.py": {
       "role": "index",
-      "sha256": "8ecc28668b21ed2709b13db48e5bdb369ea6d4bf38aa1c42eda7c11c6a2e6b29",
-      "size": 125864,
-      "normalized_sha256": "8ecc28668b21ed2709b13db48e5bdb369ea6d4bf38aa1c42eda7c11c6a2e6b29"
+      "sha256": "4210a66b0a5f4e9b4cc809db9968dcfe37d52c1ae92506ff589cee97dd8a5ada",
+      "size": 126266,
+      "normalized_sha256": "4210a66b0a5f4e9b4cc809db9968dcfe37d52c1ae92506ff589cee97dd8a5ada"
     },
     "src/homestay_bot/services/credential_delivery.py": {
       "role": "index",
@@ -1958,9 +1958,9 @@
     },
     "src/homestay_bot/services/final_reply.py": {
       "role": "index",
-      "sha256": "c75cb8ab8727b38caded2d1bc7e1bcab0540667a7a067d825ef546f08634ae99",
-      "size": 7339,
-      "normalized_sha256": "c75cb8ab8727b38caded2d1bc7e1bcab0540667a7a067d825ef546f08634ae99"
+      "sha256": "9841211e1d9d2c7ae6c41f4d0f36d654e736a691f0678c68a44868843be6352b",
+      "size": 15051,
+      "normalized_sha256": "9841211e1d9d2c7ae6c41f4d0f36d654e736a691f0678c68a44868843be6352b"
     },
     "src/homestay_bot/services/guest_reply_policy.py": {
       "role": "index",
@@ -3277,9 +3277,9 @@
     },
     "tests/unit/test_final_reply.py": {
       "role": "observe",
-      "sha256": "0662c61f5309a49053b09b8bdbff0f48d3eb3b849859f648059d1cacfaff3e86",
-      "size": 10106,
-      "normalized_sha256": "0662c61f5309a49053b09b8bdbff0f48d3eb3b849859f648059d1cacfaff3e86"
+      "sha256": "172e7a141e5057d7607c88151068e7f1996c7b3d4f92cc3f5921af8aa37e5f09",
+      "size": 16388,
+      "normalized_sha256": "172e7a141e5057d7607c88151068e7f1996c7b3d4f92cc3f5921af8aa37e5f09"
     },
     "tests/unit/test_guest_reply_policy.py": {
       "role": "observe",

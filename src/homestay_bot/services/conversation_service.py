@@ -1565,14 +1565,18 @@ class ConversationService:
         plan = usable_plan(turn_plan, text)
         return plan is not None and bool(plan_kinds(plan) - {"unrelated"})
 
+    @staticmethod
+    def _unrelated_text(language: Language) -> str:
+        """非民宿问题的固定边界说明；调试台离线镜像（`final_reply`）引用同一份文字。"""
+        return (
+            "I can help with your stay and travel in Wuhan, but cannot answer this topic."
+            if language is Language.EN
+            else "我主要协助民宿入住或武汉旅行相关问题，这类问题暂时无法回答。"
+        )
+
     async def _send_unrelated_reply(self, conversation: Conversation) -> None:
         """发送固定的非民宿问题边界说明。"""
-        await self._send_guest_reply(
-            conversation,
-            ("I can help with your stay and travel in Wuhan, but cannot answer this topic."
-             if conversation.language is Language.EN
-             else "我主要协助民宿入住或武汉旅行相关问题，这类问题暂时无法回答。"),
-        )
+        await self._send_guest_reply(conversation, self._unrelated_text(conversation.language))
 
     @staticmethod
     def _should_send_fast_ack(question: str) -> bool:
@@ -2669,16 +2673,16 @@ class ConversationService:
             audit_reason=f"emergency:{emergency.category}",
         )
 
+    @staticmethod
+    def _regular_handoff_text(language: Language) -> str:
+        """普通接管（媒体、主动要人工）的固定确认语；调试台离线镜像引用同一份文字。"""
+        return "Thanks for letting us know." if language is Language.EN else "我已收到您的诉求。"
+
     async def _escalate_regular(self, conversation: Conversation, message: IncomingMessage) -> None:
         """对媒体、投诉和客人主动要求人工等情况执行普通接管。"""
-        reply = (
-            "Thanks for letting us know."
-            if conversation.language is Language.EN
-            else "我已收到您的诉求。"
-        )
         await self._send_guest_reply(
             conversation,
-            reply,
+            self._regular_handoff_text(conversation.language),
             requires_human=True,
             high_risk=True,
         )

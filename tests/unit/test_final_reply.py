@@ -7,6 +7,9 @@
 这里把同一份模型决策分别交给真实 `ConversationService`（替身只替换存储与企业微信）和
 `compose_final_reply`，逐条比对客人收到的消息，覆盖设施、请求登记、确认、私人物品、
 紧急与可能危险等分支；任一出口改了分支或收尾而另一边没跟上，这里就会失败。
+
+模型之前的客诉、转人工、无关问题分流同样对照：生产装配带后台作业（先 `handle_message`，
+再 `process_debounced_message` 合并复核），调试台曾直接调模型，客人气泡与生产完全不同。
 """
 
 from datetime import date
@@ -25,13 +28,16 @@ from homestay_bot.services.admin_debug_service import (
     AdminDebugService,
     DebugPreviewCommand,
 )
-from homestay_bot.services.turn_plan import PlanOutcome
+from homestay_bot.services.complaint_service import ComplaintService
+from homestay_bot.services.turn_plan import PlanOutcome, failed_plan
 from tests.plan_helpers import plan_for
 from tests.unit.test_admin_debug_service import AuditStub, PropertyStub, RegistryStub
 from tests.unit.test_conversation_service import (
     AssistantStub,
     BusinessTaskStub,
     CustomerProfileStub,
+    DeferredJobStub,
+    MessageServiceStub,
     build_service,
     incoming,
 )
@@ -153,21 +159,40 @@ async def _production_messages(
 
 
 class _FixedDebugAssistant:
-    """调试台替身：原样返回会话服务拿到的同一份决策。"""
+    """调试台替身：原样返回会话服务拿到的同一份决策；规划与生产替身同一份声明。"""
 
-    def __init__(self, decision: AssistantDecision) -> None:
-        """保存决策。"""
+    def __init__(self, decision: AssistantDecision, plan: Any = None) -> None:
+        """保存决策与计划声明，并统计主模型调用次数。"""
         self.decision = decision
+        self.plan = plan
+        self.respond_calls = 0
+
+    def _plan(self, text: str) -> PlanOutcome | None:
+        """按计划声明生成本轮计划；未声明时为空。"""
+        if self.plan is None:
+            return None
+        return self.plan(text) if callable(self.plan) else plan_for(text, (self.plan, text))
+
+    async def plan_turn(self, *, text: str, language: Language) -> PlanOutcome:
+        """与 `AssistantStub.plan_turn` 同一口径：未声明计划时规划失败。"""
+        return self._plan(text) or failed_plan(text, "timeout")
 
     async def respond(self, **kwargs: Any) -> AssistantDecision:
-        """忽略入参，返回固定决策。"""
-        return self.decision
+        """像真实适配器一样附上本轮计划：复用传入的计划，没有时自己规划。"""
+        self.respond_calls += 1
+        messages = kwargs.get("messages") or [{"content": ""}]
+        turn_plan = kwargs.get("turn_plan") or self._plan(messages[-1]["content"])
+        if turn_plan is None:
+            return self.decision
+        return self.decision.model_copy(update={"turn_plan": turn_plan})
 
 
-async def _debug_preview(question: str, decision: AssistantDecision) -> Any:
+async def _debug_preview(
+    question: str, decision: AssistantDecision, assistant: _FixedDebugAssistant | None = None
+) -> Any:
     """用固定决策跑一次调试台预览（空白新客，不选房源）。"""
     service = AdminDebugService(
-        registry=RegistryStub(_FixedDebugAssistant(decision)),  # type: ignore[arg-type]
+        registry=RegistryStub(assistant or _FixedDebugAssistant(decision)),  # type: ignore[arg-type]
         properties=PropertyStub(),
         audits=AuditStub(),
         limiter=AdminDebugRateLimiter(),
@@ -253,3 +278,101 @@ async def test_facility_preview_keeps_advice_and_local_closing_instead_of_model_
     assert composed.final.startswith("收到，")
     assert "先把空调调到制冷模式并关好门窗" in composed.final
     assert composed.final.endswith("我已提交管家人工处理，请您稍等。")
+
+
+async def _commit() -> None:
+    """提交边界替身：生产在软判定规划前后提交释放活动锁，这里无事可做。"""
+
+
+async def _production_pipeline_messages(
+    case_id: str, question: str, plan: Any, decision: AssistantDecision
+) -> tuple[list[str], int]:
+    """按生产装配跑一条消息：即时处理 → 合并作业 → 最终作业，返回客人消息与主模型调用次数。
+
+    最终作业的消息由生产同一函数 `_deferred_message_from_payload` 从载荷恢复，计划随载荷带过去。
+    """
+    from homestay_bot.application import _deferred_message_from_payload
+
+    jobs = DeferredJobStub()
+    assistant = AssistantStub(plan=plan, decision=decision)
+    service, _, _, wecom = build_service(
+        assistant=assistant,
+        messages=MessageServiceStub(),
+        customer_profiles=CustomerProfileStub(),
+        business_tasks=BusinessTaskStub(),
+        jobs=jobs,
+        complaint_service=ComplaintService(),
+        defer_model=True,
+        commit_boundary=_commit,
+    )
+    message = incoming(content=question, msgid=f"pre-{case_id}")
+    await service.handle_message(message)
+    if any(payload.get("phase") == "debounce" for _, payload, _, _ in jobs.jobs):
+        await service.process_debounced_message(message)
+    for _, payload, _, _ in list(jobs.jobs):
+        if payload.get("phase") == "final":
+            await service.process_recorded_message(_deferred_message_from_payload(payload))
+    return list(wecom.guest_messages), assistant.calls
+
+
+def _hazard_with_complaint(text: str, hazard: str) -> PlanOutcome:
+    """两项计划：前半句是带危险的设施故障，后半句标为客诉（情绪词不会被清除）。"""
+    middle = len(text) // 2
+    return plan_for(
+        text,
+        ("facility_fault", text[:middle], {"risk": hazard}),
+        ("chitchat", text[middle:], {"risk": "complaint"}),
+    )
+
+
+# （编号, 客人原文, 计划声明）。模型决策写成会被采纳的普通回复：调试台若绕过模型前分流
+# 直接调模型，气泡就会变成这句而不是生产的固定话术。
+PRE_MODEL_CASES: list[tuple[str, str, Any]] = [
+    ("complaint-refund", "我要投诉，退款", None),
+    # 只命中情绪词是软判定：生产先规划复核，规划失败仍按客诉处理。
+    ("complaint-agitated-plan-failed", "气死我了，怎么这么慢", None),
+    ("handoff", "转人工", None),
+    # 词面无关也是软判定：计划确认无关后才发边界说明。
+    ("unrelated", "帮我写编程作业", "unrelated"),
+    ("lexical-emergency", "煤气泄漏了", None),
+    # 原文就是可能危险：生产先发避险提醒，再直接进主回复。
+    ("lexical-possible", "房间里有点焦味", None),
+    # 原文被空白拆开，合并阶段去空白的变体才命中：确认紧急发安全回复，可能危险先提醒再继续。
+    ("variant-emergency", "漏 电了", None),
+    ("variant-emergency-over-agitated", "气死我了，漏 电了", None),
+    ("variant-possible", "烟 味很重", None),
+    # 只命中情绪词时生产不在即时阶段看原文转人工：先规划，计划仍是客诉就先消费计划危险。
+    (
+        "agitated-handoff-plan-current-hazard",
+        "插座一直滋滋响还发烫！！！转人工",
+        lambda text: _hazard_with_complaint(text, "current_hazard:electric"),
+    ),
+    # 变体可能危险的提醒先单独发出，之后计划当前危险的安全回复排在它后面。
+    (
+        "variant-possible-then-plan-current-hazard",
+        "气死我了，烟 味很重",
+        lambda text: _hazard_with_complaint(text, "current_hazard:fire"),
+    ),
+    # 约束：硬客诉与原文转人工在即时阶段结束，变体紧急不得抢在它们前面。
+    ("hard-complaint-before-variant-emergency", "漏 电了，我要退款", None),
+    ("handoff-before-variant-emergency", "转人工，漏 电了", None),
+]
+_PRE_MODEL_DECISION = _decision("好的，这就为您处理退款和安排。")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("case_id", "question", "plan"), PRE_MODEL_CASES, ids=[case[0] for case in PRE_MODEL_CASES]
+)
+async def test_debug_preview_pre_model_routes_match_production(
+    case_id: str, question: str, plan: Any
+) -> None:
+    """模型前分流：调试台给客人的消息与生产完全一致，主模型调用次数也与生产相同。"""
+    sent, production_calls = await _production_pipeline_messages(
+        case_id, question, plan, _PRE_MODEL_DECISION
+    )
+    assert sent, "生产应发出客人消息"
+    assistant = _FixedDebugAssistant(_PRE_MODEL_DECISION, plan)
+    result = await _debug_preview(question, assistant.decision, assistant)
+    assert list(result.guest_messages) == sent
+    assert assistant.respond_calls == production_calls
