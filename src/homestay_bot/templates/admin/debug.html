@@ -1,41 +1,133 @@
 {% extends "layouts/admin.html" %}
 {% import "components/ui.html" as ui %}
+{# 调试台一期：纯单轮 SSR 双栏工作台，无 JS 完全可用。错误就地显示在差异条下方，布局不重复渲染。
+   结果区只渲染服务端白名单视图字段，任何草稿、自由文本或原始来源编号都不进入模板。 #}
+{% set layout_error_inline = true %}
 {% block title %}AI 调试台 · {{ app_name }}{% endblock %}
 {% block content %}
-<section class="panel">
-  <p class="eyebrow">安全只读预览</p>
-  <h2>模拟客人提问</h2>
-  <p>每次调试会产生少量模型费用，但不会向客人发送消息、不会转人工，也不会修改订单或创建任务。</p>
-  <form method="post" action="/employee/admin/debug" data-unsaved-warning>
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>模拟问题<textarea name="question" required maxlength="1000" rows="4"></textarea></label>
-    <label>语言<select name="language"><option value="zh">中文</option><option value="en">English</option></select></label>
-    <label>房间<select name="property_id"><option value="">不指定</option>{% for item in properties %}<option value="{{ item.id }}">{{ item.title }}</option>{% endfor %}</select></label>
-    <label>入住日期<input type="date" name="check_in_date"></label>
-    <label>退房日期<input type="date" name="check_out_date"></label>
-    <button class="button" type="submit">生成只读预览</button>
-  </form>
-</section>
-{% if result %}
-<section class="panel">
-  <div class="panel__header"><h2>预览结果</h2>{{ ui.badge("revision " ~ result.revision, "neutral") }}</div>
-  <dl class="diagnostics-list">
-    <div><dt>最终客人回复</dt><dd>{{ result.reply_text }}</dd></div>
-    <div><dt>意图 / 置信度</dt><dd>{{ result.intent }} / {{ "%.2f"|format(result.confidence) }}</dd></div>
-    <div><dt>知识缺口</dt><dd>{{ result.knowledge_gap_topic or ("有" if result.knowledge_gap else "无") }}</dd></div>
-    <div><dt>FAQ 候选</dt><dd>{{ "是" if result.faq_candidate else "否" }}{% if result.faq_candidate_id %} · 候选编号 {{ result.faq_candidate_id }}{% endif %}</dd></div>
-    <div><dt>FAQ 标准问题</dt><dd>{{ result.faq_canonical_question or "未提供" }}</dd></div>
-    <div><dt>FAQ 分类</dt><dd>{{ result.faq_category or "未提供" }}</dd></div>
-    <div><dt>所选房间</dt><dd>{{ result.selected_property_title or "未指定" }}</dd></div>
-    <div><dt>入住 / 退房</dt><dd>{{ result.check_in_date or "未指定" }} / {{ result.check_out_date or "未指定" }}</dd></div>
-    <div><dt>人工确认</dt><dd>{{ "需要" if result.staff_confirmation_required else "不需要" }}</dd></div>
-    <div><dt>任务建议</dt><dd>{{ result.task_suggestion.description if result.task_suggestion else "无" }}</dd></div>
-    <div><dt>动作模拟</dt><dd>{{ result.simulated_action or "本轮无需登记请求；未执行外部操作。" }}</dd></div>
-  </dl>
-  <h3>回复分项与依据</h3>
-  <ul>{% for part in result.reply_parts %}<li>{{ part.question }} · {{ part.status }}<p>{{ part.text }}</p><ul>{% for evidence in part.evidence %}<li>{{ evidence.source_kind }} · {{ evidence.source_id }}{% if evidence.property_id %} · 房源 {{ evidence.property_id }}{% endif %}{% if evidence.target_date %} · {{ evidence.target_date }}{% endif %}{% if evidence.target_end_date %} 至 {{ evidence.target_end_date }}{% endif %}</li>{% else %}<li>无事实来源</li>{% endfor %}</ul></li>{% else %}<li>本轮没有知识或工具事实分项</li>{% endfor %}</ul>
-  <h3>只读工具轨迹</h3>
-  <ul>{% for trace in result.tool_trace %}<li>{{ trace.name }} · {{ "成功" if trace.succeeded else "失败" }} · {{ trace.duration_ms }}ms</li>{% else %}<li>未调用工具</li>{% endfor %}</ul>
-</section>
-{% endif %}
+<div class="debug-diff-banner" role="note" aria-label="调试台与真实客服的差异">
+  <p class="debug-diff-banner__title">安全只读预览 · 当前模拟客户态：<strong>{{ current_mode_label }}</strong></p>
+  <ul class="debug-diff-banner__list">
+    <li>无客户记忆</li><li>无历史客诉</li><li>无前 3 轮上下文</li><li>无合并连发</li>
+    <li>每次调试会产生少量模型费用</li><li>房态房价实查百居易</li>
+    <li>模拟动作不会向客人发送消息、不会转人工、不会修改订单，也不建单不建任务</li>
+  </ul>
+</div>
+{% if error %}<div class="alert alert--danger debug-error" role="alert" tabindex="-1" data-error-focus><span>{{ error }}</span> <a href="/employee/admin/debug">重新加载空白调试台</a></div>{% endif %}
+<div class="debug-workbench">
+  <div class="debug-workbench__main">
+    <section class="panel debug-panel" aria-labelledby="debug-form-title">
+      <p class="eyebrow">快捷测试场景</p>
+      <nav class="debug-chips" aria-label="快捷测试场景">
+        {% for key, label, href in preset_links %}<a class="debug-chip{% if form_state.preset == key %} debug-chip--active{% endif %}" href="{{ href }}"{% if form_state.preset == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+      </nav>
+      <p class="eyebrow">快捷日期（武汉自然日）</p>
+      <nav class="debug-chips" aria-label="快捷日期">
+        {% for key, label, href in date_links %}<a class="debug-chip" href="{{ href }}">{{ label }}</a>{% endfor %}
+      </nav>
+      <h2 id="debug-form-title">模拟客人提问</h2>
+      <form method="post" action="/employee/admin/debug" data-unsaved-warning data-debug-form>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <fieldset class="debug-mode-group">
+          <legend>模拟客户态（服务端组装）</legend>
+          {% for mode, label in customer_modes %}<label class="debug-mode-option"><input type="radio" name="customer_mode" value="{{ mode.value }}"{% if form_state.customer_mode == mode %} checked{% endif %}><span>{{ label }}</span></label>{% endfor %}
+          <p class="field-help">在住/报修中须先选房间，日期留空默认武汉今住明退。</p>
+        </fieldset>
+        <div class="debug-form-grid">
+          <label>房间<select name="property_id"><option value="">不指定</option>{% for item in properties %}<option value="{{ item.id }}"{% if form_state.property_id == item.id %} selected{% endif %}>{{ item.title }}</option>{% endfor %}</select></label>
+          <label>语言<select name="language">{% for value, label in languages %}<option value="{{ value.value }}"{% if form_state.language == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+          <label>模拟住宿入住日期<input type="date" name="check_in_date" value="{{ form_state.check_in_date.isoformat() if form_state.check_in_date else '' }}"></label>
+          <label>模拟住宿退房日期<input type="date" name="check_out_date" value="{{ form_state.check_out_date.isoformat() if form_state.check_out_date else '' }}"></label>
+        </div>
+        <label>模拟问题<textarea name="question" required maxlength="1000" rows="4" placeholder="例如：请问几点可以办理入住？">{{ form_state.question }}</textarea></label>
+        <div class="debug-submit-row">
+          <button class="button" type="submit" data-submitting-label="正在生成预览…">生成只读预览</button>
+          <p class="debug-submit-status" role="status" aria-live="polite" data-submit-status hidden></p>
+        </div>
+      </form>
+    </section>
+    {% if result %}
+    <section class="panel debug-panel debug-preview" aria-labelledby="debug-preview-title">
+      <h2 id="debug-preview-title">模拟对话预览</h2>
+      <div class="debug-bubble debug-bubble--guest">
+        <p class="debug-bubble__meta">本轮模拟提问{% if result.input_redacted %} {{ ui.badge("入模前已脱敏", "neutral") }}{% endif %}</p>
+        <p class="debug-bubble__text">{{ result.echoed_question }}</p>
+      </div>
+      <p class="debug-preview__count">模拟客人实发气泡预览（共 {{ result.guest_messages | length }} 条）</p>
+      <ol class="debug-bubbles">
+        {% for message in result.guest_messages %}
+        <li class="debug-bubble debug-bubble--bot"><p class="debug-bubble__meta">第 {{ loop.index }} 条 · 模拟预览，未实际发送</p><p class="debug-bubble__text">{{ message }}</p></li>
+        {% endfor %}
+      </ol>
+      <p class="debug-action-strip">{{ result.simulated_action or "本轮无需登记请求；未执行外部操作。" }}</p>
+    </section>
+    {% endif %}
+  </div>
+  <aside class="debug-workbench__inspector" aria-label="白名单诊断检查器">
+    {% if not result %}
+    <section class="panel debug-panel debug-empty">
+      <h2>白名单诊断检查器</h2>
+      <p>生成预览后，这里按固定白名单展示阶段耗时、人工确认与接管、意图规划、只读工具轨迹和已采信来源编号。模型草稿、客人原文片段和外部来源编号不会显示。</p>
+    </section>
+    {% else %}
+    <section class="panel debug-panel">
+      <h2>诊断概览</h2>
+      <div class="debug-meta">
+        {{ ui.badge("revision " ~ result.revision, "neutral") }}
+        {{ ui.badge("意图 " ~ result.intent, "info") }}
+        {{ ui.badge("置信度 " ~ ("%.2f" | format(result.confidence)), "neutral") }}
+        {{ ui.badge(result.customer_mode_label, "neutral") }}
+      </div>
+      <p class="debug-meta__line">模拟房间：{{ result.selected_property_title or "未指定" }} · 模拟住宿日期：{% if result.check_in_date %}{{ result.check_in_date.isoformat() }} 至 {{ result.check_out_date.isoformat() }}{% else %}未指定{% endif %}</p>
+
+      <details class="debug-disclosure" open>
+        <summary>阶段耗时（共 {{ result.total_stage_ms }}ms）</summary>
+        <p class="field-help">事后结束计时，结束耗时不代表该阶段成功；工具阶段嵌在主模型调用内。</p>
+        <ul class="debug-waterfall">
+          {% for stage in result.stage_timings %}
+          <li class="debug-waterfall__row"><span class="debug-waterfall__label">{{ stage.label }} · {{ stage.duration_ms }}ms</span><span class="debug-waterfall__track"><span class="debug-waterfall__fill" style="width: {{ stage.share_pct }}%"></span></span></li>
+          {% else %}<li>本轮没有阶段耗时记录</li>{% endfor %}
+        </ul>
+      </details>
+
+      <details class="debug-disclosure" open>
+        <summary>人工确认、接管与任务/FAQ</summary>
+        <ul class="debug-facts">
+          <li>人工确认：{{ result.staff_confirmation_label if result.staff_confirmation_required else "不需要" }}</li>
+          <li>人工接管：{{ result.handoff_label if result.handoff_required else "不需要" }}</li>
+          <li>设施归属：{{ result.facility_scope_label or "无" }}</li>
+          <li>任务建议类型：{{ result.task_suggestion_type_label or "无" }}</li>
+          <li>知识缺口：{{ "有" if result.knowledge_gap else "无" }}</li>
+          <li>FAQ 候选：{{ "是" if result.faq_candidate else "否" }}{% if result.faq_candidate_id %} · 候选编号 {{ result.faq_candidate_id }}{% endif %}</li>
+        </ul>
+      </details>
+
+      <details class="debug-disclosure">
+        <summary>意图规划与知识缺口</summary>
+        {% set plan = result.plan_summary %}
+        <p>规划状态：{% if plan.status == "ok" %}已完成{% elif plan.status == "failed" %}未完成（{{ plan.failure_label }}）{% else %}本轮未规划{% endif %}</p>
+        <ul class="debug-facts">
+          {% for item in plan.items %}<li>#{{ item.item_id }} {{ item.kind_label }} · {{ item.risk_label }}{% if not item.valid %} · 未通过核验{% endif %}{% if item.target_room %} · 房号 {{ item.target_room }}{% endif %}{% if item.check_in_date and item.check_out_date %} · {{ item.check_in_date.isoformat() }} 至 {{ item.check_out_date.isoformat() }}{% endif %}{% if item.withdraws is not none %} · 撤回 #{{ item.withdraws }}{% endif %}</li>{% endfor %}
+          {% for gap in result.gap_summaries %}<li>缺口 {{ gap.unit_id }} · 事项 #{{ gap.item_id }} · {{ gap.reason_label }}{% if gap.property_id %} · 房源 {{ gap.property_id }}{% endif %}</li>{% endfor %}
+          {% if not plan.items and not result.gap_summaries %}<li>无规划事项或知识缺口</li>{% endif %}
+        </ul>
+      </details>
+
+      <details class="debug-disclosure">
+        <summary>只读工具调用轨迹</summary>
+        <ul class="debug-facts">
+          {% for trace in result.tool_trace %}<li>{{ trace.name }} · {{ "成功" if trace.succeeded else "失败" }} · {{ trace.duration_ms }}ms{% if trace.check_in_date and trace.check_out_date %} · 工具实查 {{ trace.check_in_date.isoformat() }} 至 {{ trace.check_out_date.isoformat() }}{% endif %}</li>{% else %}<li>未调用工具</li>{% endfor %}
+        </ul>
+      </details>
+
+      <details class="debug-disclosure">
+        <summary>已采信知识来源与编号</summary>
+        <ul class="debug-facts">
+          {% for ref in result.evidence_refs %}<li>{{ ref.source_ref }}{% if ref.property_id %} · 房源 {{ ref.property_id }}{% endif %}{% if ref.target_date %} · {{ ref.target_date.isoformat() }}{% endif %}{% if ref.target_end_date %} 至 {{ ref.target_end_date.isoformat() }}{% endif %}</li>{% else %}<li>本轮没有知识或工具事实来源</li>{% endfor %}
+        </ul>
+      </details>
+    </section>
+    {% endif %}
+  </aside>
+</div>
 {% endblock %}

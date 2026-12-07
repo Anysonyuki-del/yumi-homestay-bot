@@ -218,6 +218,66 @@ async def test_snooze_clears_private_content_and_reopens_after_thirty_days(
 
 
 @pytest.mark.asyncio
+async def test_readonly_context_matches_reopening_context_without_any_write(
+    repository,
+) -> None:
+    """调试只读上下文与客人路径重开后的上下文集合和顺序一致，且自身零写入。"""
+    candidates, session = repository
+    now = datetime(2026, 7, 30, 4, tzinfo=UTC)
+    created: dict[str, int] = {}
+    for key in ("open-old", "open-new", "expired-a", "expired-b", "snoozed-live", "converted"):
+        candidate = await candidates.get_or_create(canonical_question=key, category="服务")
+        created[key] = candidate.id
+    # 开放行按更新时间倒序；两条到期行在客人路径重开后应排在最前且同刻按 id 倒序。
+    for key, updated in (
+        ("open-old", now - timedelta(days=3)),
+        ("open-new", now - timedelta(days=1)),
+    ):
+        await session.execute(
+            update(KnowledgeCandidate)
+            .where(KnowledgeCandidate.id == created[key])
+            .values(updated_at=updated)
+        )
+    for key, until in (
+        ("expired-a", now - timedelta(days=1)),
+        ("expired-b", now),
+        ("snoozed-live", now + timedelta(days=1)),
+    ):
+        await session.execute(
+            update(KnowledgeCandidate)
+            .where(KnowledgeCandidate.id == created[key])
+            .values(status=KnowledgeCandidateStatus.SNOOZED, snoozed_until=until)
+        )
+    await session.execute(
+        update(KnowledgeCandidate)
+        .where(KnowledgeCandidate.id == created["converted"])
+        .values(status=KnowledgeCandidateStatus.CONVERTED)
+    )
+    await session.commit()
+
+    readonly_ids = [item.id for item in await candidates.list_context_readonly(now=now)]
+    assert not session.new and not session.dirty
+    await session.rollback()
+    statuses = dict(
+        (await session.execute(select(KnowledgeCandidate.id, KnowledgeCandidate.status))).all()
+    )
+    reopen_audits = await session.scalar(
+        select(func.count(AuditLog.id)).where(AuditLog.action == "faq_candidate.reopen")
+    )
+    assert statuses[created["expired-a"]] is KnowledgeCandidateStatus.SNOOZED
+    assert statuses[created["expired-b"]] is KnowledgeCandidateStatus.SNOOZED
+    assert reopen_audits == 0
+
+    reopening_ids = [item.id for item in await candidates.list_context(now=now)]
+    assert readonly_ids == reopening_ids == [
+        created["expired-b"],
+        created["expired-a"],
+        created["open-new"],
+        created["open-old"],
+    ]
+
+
+@pytest.mark.asyncio
 async def test_draft_state_conversion_and_occurrence_pruning(repository) -> None:
     """草稿状态可持久化，转换知识后清除隐私数据并支持过期明细清理。"""
     candidates, session = repository

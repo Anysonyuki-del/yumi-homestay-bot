@@ -1,0 +1,22 @@
+---
+version: 1
+slug: "src-homestay-bot-templates"
+primary_target: "src/homestay_bot/templates"
+related_targets: ["src/homestay_bot/static","clients/wechat-miniprogram"]
+---
+
+# YuMi Frontend Surface Brief
+
+- **Scope**: Web Admin & Auth (`src/homestay_bot/templates/`, `src/homestay_bot/static/`) + WeChat Miniprogram (`clients/wechat-miniprogram/`). Tauri native shell out of visual scope.
+- **Visitor mode**: Operate (staff daily operations on desktop & mobile) + Read/Self-service (homestay guests on WeChat Miniprogram).
+- **Constraints**: Single unified theme (removing classic/warm theme switcher); Hostex live room state strictly distinct from local readiness; AI never decides refunds/prices; `layouts/auth.html` never loads `admin.js`; native `<button open-type="contact">` on Miniprogram; WCAG AA contrast (`>= 4.5:1` body/buttons, `>= 3:1` controls/focus); `>= 44px` touch targets; 320px narrow viewport support; progressive enhancement keeping no-JS server fallback and CSRF/nonce intact.
+- **Unresolved decisions**: Exact Web CSS/JS architecture (zero-build modular CSS vs Tailwind/Vite) and test migration scope — to be confirmed in the 3-stage Spec before any business code edits.
+
+## Direction contract
+
+- **THESIS**: Warm Precision Hospitality (A+E hybrid approved by user) — pairing Modern Hospitality SaaS structural precision (pure white navigation rail, crisp 12px cards, airy high-density tables and commanding 7-day room schedule) with Warm Consumer Surface warmth (bright warm alabaster ground and one WCAG-AA terracotta action color reserved strictly for genuinely actionable controls), refusing both cold enterprise blue-gray and loose oversized rustic cards.
+- **OWN-WORLD**: Bright warm alabaster ground (`#F5F2ED`), pure white sidebar & elevated cards (`#FFFFFF`) with crisp warm-stone 1px borders (`#DCD4C8`, strong `#C5BAA9`) and refined `12px` card / `9px` control / `999px` pill radii, deep espresso-slate ink (`#1E1B18`) and secondary stone ink (`#58524A`), system humanist sans with `tabular-nums`, one WCAG-AA terracotta action color (`#C24322`, hover `#A73619`, link `#B53A1B`, active pill `#FBEDE8`) reserved solely for pressable actions/active nav/focus while disabled actions desaturate completely (`#EFEBE5` / `#7A736A`), clear modern semantic status pills (`#ECFDF3`/`#FFF9E6`/`#FEF2F2`/`#EFF5FB`), and Hostex stay bars in deep charcoal (`#221E1A`, in-house) + calm slate-blue (`#274C6B`, upcoming).
+- **STORY**: Staff scan today's shift and 7-day room schedule at SaaS speed without cold fatigue, immediately distinguishing authoritative Hostex stays from local readiness and clickable actions from disabled/read-only state; Miniprogram guests experience the exact same warm, serene boutique identity with thumb-friendly plain-language actions.
+- **FIRST VIEWPORT**: Desktop Admin opens with a pure white light navigation rail (active route in soft terracotta bordered pill) beside the `#F5F2ED` warm canvas: clean page header with Beijing time, Hostex sync badge, and single terracotta primary CTA; asymmetric top row combining shift summary + 4 crisp quick-action tiles on the left with high-priority human-decision items on the right; centerpiece full-width 7-day room schedule card featuring a commanding 74px date ruler with crisp grid borders and distinct Hostex vs local turnaround layers; dense hairline tables below. Mobile (`<= 768px`, down to `320px`) stacks full-width cards above a thumb-reachable persistent bottom navigation bar (`>= 44px` targets, safe-area aware). Auth centers one crisp white card on `#F5F2ED` without `admin.js`. WeChat Miniprogram mirrors `#F5F2ED` ground, crisp white `12px` cards, 4 quick-action tiles, and terracotta-only action buttons including native `<button open-type="contact">`. Signature interaction: strictly action-only terracotta affordance + crisp `140ms` press feedback + gentle in-page confirm dialog & live toast feedback with full no-JS server fallback.
+- **FORM**: Warm Precision Hospitality — user-approved synthesis of Warm Consumer App Surface (`digital-design-canon-warm-consumer-app-surface`, dealt competitive challenger) and Modern Hospitality SaaS (category standard), refined from interactive prototype comparison; seed key `f7dfa569`; build path `code`.
+- **FINISH**: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance

@@ -40,6 +40,7 @@ def test_no_javascript_navigation_reaches_every_core_admin_page() -> None:
         "/employee/customers": "客户管理",
         "/employee/tasks": "任务中心",
         "/employee/approvals": "预订审批",
+        "/employee/admin/debug": "AI 调试台",
         "/employee/admin/diagnostics": "系统诊断",
         "/employee/account": "账号安全",
     }

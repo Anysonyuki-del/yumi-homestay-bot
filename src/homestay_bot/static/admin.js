@@ -493,8 +493,16 @@ function setSubmittingState(submitter) {
   submitter.dataset.originalLabel = submitter instanceof HTMLInputElement
     ? submitter.value
     : submitter.textContent || "";
-  if (submitter instanceof HTMLInputElement) submitter.value = "正在处理…";
-  else submitter.textContent = "正在处理…";
+  // 提交按钮可用 data-submitting-label 指定处理中文案（AI 调试台：「正在生成预览…」）。
+  const busyLabel = submitter.dataset.submittingLabel || "正在处理…";
+  if (submitter instanceof HTMLInputElement) submitter.value = busyLabel;
+  else submitter.textContent = busyLabel;
+  // 同表单内的读屏状态行同步播报处理中，无该元素的表单不受影响。
+  const statusLine = submitter.form?.querySelector("[data-submit-status]");
+  if (statusLine instanceof HTMLElement) {
+    statusLine.textContent = busyLabel;
+    statusLine.hidden = false;
+  }
   submitter.classList.add("is-submitting");
   submitter.setAttribute("aria-busy", "true");
   submitter.setAttribute("aria-disabled", "true");
@@ -542,7 +550,14 @@ window.addEventListener("pageshow", (event) => {
     submitter.removeAttribute("aria-disabled");
     submitter.disabled = false;
   });
+  document.querySelectorAll("[data-submit-status]").forEach((statusLine) => {
+    statusLine.textContent = "";
+    statusLine.hidden = true;
+  });
 });
+
+// 服务端原地重渲染的错误提示带 data-error-focus：加载后把键盘焦点移到提示条，读屏立即播报。
+document.querySelector("[data-error-focus]")?.focus({ preventScroll: false });
 
 // 桌面表格和手机卡片各渲染一份同名勾选框，同一个任务因此有两个控件。
 // 只让当前可见的那一份可提交：另一份保持同步但禁用，否则「全选」会连隐藏

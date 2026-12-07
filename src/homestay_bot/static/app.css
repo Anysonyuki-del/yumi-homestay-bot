@@ -1563,3 +1563,51 @@ button.appearance-toggle:active:not(:disabled) { transform: scale(.97); }
 
 /* 紧急行：左侧 2px 发光红条，红色只留在条和原因文字上，避免红底过载。 */
 .first-list__item--urgent::before { position: absolute; top: 10px; bottom: 10px; left: 0; width: 2px; border-radius: 999px; background: var(--danger); box-shadow: 0 0 10px var(--danger); content: ""; }
+
+/* AI 调试台一期：默认单栏（按 DOM 顺序左栏在上），1024px 起双栏；只用双态令牌，无暗色分叉。 */
+.debug-diff-banner { min-width: 0; margin-bottom: 14px; padding: 12px 14px; border: 1px solid var(--warning-border); border-radius: var(--r-sm); color: var(--warning); background: var(--warning-soft); overflow-wrap: anywhere; }
+.debug-diff-banner__title { margin: 0 0 6px; font-weight: 650; }
+.debug-diff-banner__list { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding-left: 18px; font-size: var(--t-sm); }
+.debug-error { flex-wrap: wrap; overflow-wrap: anywhere; }
+.debug-workbench { display: grid; gap: 16px; min-width: 0; }
+.debug-workbench__main, .debug-workbench__inspector { display: grid; gap: 16px; min-width: 0; align-content: start; }
+.debug-panel { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.debug-panel h2 { margin: 0; color: var(--ink-strong); }
+.debug-panel p { margin: 0; color: var(--text); }
+.debug-chips { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.debug-chip { display: inline-flex; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; padding: 8px 14px; border: 1px solid var(--control-border); border-radius: 999px; color: var(--link); background: var(--surface); font-size: var(--t-sm); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.debug-chip:hover { background: var(--primary-soft); }
+.debug-chip--active { border-color: var(--info-border); color: var(--info); background: var(--info-soft); }
+.debug-mode-group { display: grid; gap: 8px; min-width: 0; }
+.debug-mode-option { display: flex; min-height: 44px; align-items: center; gap: 10px; color: var(--text); font-weight: 600; }
+.debug-mode-option input { min-height: 0; width: 20px; height: 20px; }
+.debug-form-grid { display: grid; gap: 12px; min-width: 0; }
+.debug-submit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
+.debug-submit-status { color: var(--ink-mid); font-size: var(--t-sm); }
+.debug-bubbles { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.debug-bubble { display: grid; gap: 6px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-sunk); overflow-wrap: anywhere; }
+.debug-bubble--guest { border-color: var(--info-border); background: var(--info-soft); }
+.debug-bubble--guest .debug-bubble__text { color: var(--ink-strong); }
+.debug-bubble__meta { color: var(--muted); font-size: var(--t-xs); font-weight: 600; }
+.debug-panel .debug-bubble__meta { color: var(--muted); }
+.debug-bubble__text { min-width: 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.debug-preview__count { color: var(--ink-mid); font-weight: 600; }
+.debug-action-strip { padding: 10px 12px; border: 1px solid var(--info-border); border-radius: var(--r-sm); color: var(--info); background: var(--info-soft); overflow-wrap: anywhere; }
+.debug-panel .debug-action-strip { color: var(--info); }
+.debug-meta { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.debug-meta .badge { white-space: normal; overflow-wrap: anywhere; }
+.debug-meta__line { color: var(--ink-mid); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.debug-disclosure { min-width: 0; border-top: 1px solid var(--line); }
+.debug-disclosure > summary { display: flex; min-height: 44px; align-items: center; color: var(--ink-strong); font-weight: 650; cursor: pointer; }
+.debug-facts { display: grid; gap: 6px; margin: 0 0 12px; padding-left: 18px; color: var(--text); overflow-wrap: anywhere; }
+.debug-waterfall { display: grid; gap: 8px; margin: 8px 0 12px; padding: 0; list-style: none; }
+.debug-waterfall__row { display: grid; gap: 4px; min-width: 0; }
+.debug-waterfall__label { min-width: 0; color: var(--ink-mid); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.debug-waterfall__track { display: block; height: 8px; border-radius: 999px; background: var(--surface-well); }
+.debug-waterfall__fill { display: block; height: 100%; max-width: 100%; border-radius: 999px; background: var(--info); }
+@media (min-width: 640px) {
+  .debug-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  .debug-workbench { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); align-items: start; }
+}

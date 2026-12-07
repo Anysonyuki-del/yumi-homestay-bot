@@ -33,9 +33,11 @@ async def test_repository_projects_safe_fields_and_stable_limit_plus_one() -> No
                     id=11,
                     title="江汉路一号房",
                     address_hint="LOCK-SECRET",
+                    room_number="301",
                     is_active=True,
                 ),
-                PropertyProfile(id=12, title="停用房", is_active=False),
+                PropertyProfile(id=12, title="停用房", room_number="302", is_active=False),
+                PropertyProfile(id=13, title="无房号房", is_active=True),
                 Job(
                     job_type="safe_type",
                     payload={"message": "RAW-MESSAGE-SECRET"},
@@ -72,11 +74,17 @@ async def test_repository_projects_safe_fields_and_stable_limit_plus_one() -> No
 
         repository = SQLAlchemyAdminDiagnosticsRepository(session)
         properties = await repository.list_debug_properties()
+        room_numbers = await repository.list_debug_room_numbers()
         counts = await repository.job_status_counts()
         errors = await repository.recent_job_error_codes(limit=2)
         audits = await repository.list_audits(offset=0, limit=3)
 
-    assert properties == (type(properties[0])(11, "江汉路一号房"),)
+    assert properties == (
+        type(properties[0])(13, "无房号房"),
+        type(properties[0])(11, "江汉路一号房"),
+    )
+    # 停用房号不得进入可信集合，否则调试诊断会把它当成绑定房源展示。
+    assert room_numbers == frozenset({"301"})
     assert counts == {"failed": 1, "pending": 1}
     assert errors == ("timeout", "rate_limited")
     assert len(audits) == 3

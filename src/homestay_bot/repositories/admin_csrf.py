@@ -30,8 +30,16 @@ class SQLAlchemyAdminCsrfRepository:
         max_active_anonymous: int,
         evict_oldest_in_scope: bool = False,
     ) -> bool:
-        """同一事务清理、预占数据库配额并写入 nonce。"""
-        await self._ensure_quota()
+        """同一事务清理、预占数据库配额并写入 nonce。
+
+        PostgreSQL 上入口先锁配额单例行，再碰任何 nonce 行（过期清理、满额淘汰），
+        与 `consume` 保持同一取锁顺序，消除「签发持配额锁等 nonce 行、消费持 nonce 行
+        等配额锁」的反向取锁死锁。SQLite 整库写锁天然串行，保持原写序。
+        """
+        if self._is_postgresql():
+            await self._lock_quota()
+        else:
+            await self._ensure_quota()
         deleted = await self._delete_expired(now=now, limit=purge_limit)
         await self._decrement_quota(deleted)
         reserved = await self._session.scalar(
@@ -109,12 +117,25 @@ class SQLAlchemyAdminCsrfRepository:
         admin_id: int | None,
         now: datetime,
     ) -> bool:
-        """用单条 DELETE RETURNING 原子匹配并消费有效 nonce。"""
+        """用单条 DELETE RETURNING 原子匹配并消费有效 nonce。
+
+        PostgreSQL 路径：先做无锁只读快拒，过期、重放、伪造或主体不匹配的 nonce 立即
+        返回 False，绝不排队争抢全局配额锁（未认证请求也能提交登录表单 nonce）；可能
+        有效时才按「配额单例行 → nonce 行」与签发同序加锁。快拒与加锁之间若 nonce 已被
+        并发淘汰或消费，下面的条件 DELETE 返回空，配额不会被误减。
+        """
         admin_condition = (
             AdminCsrfNonce.admin_id.is_(None)
             if admin_id is None
             else AdminCsrfNonce.admin_id == admin_id
         )
+        postgresql = self._is_postgresql()
+        if postgresql:
+            if not await self.is_active(
+                token_hash=token_hash, purpose=purpose, admin_id=admin_id, now=now
+            ):
+                return False
+            await self._lock_quota()
         statement = (
             delete(AdminCsrfNonce)
             .where(
@@ -128,7 +149,8 @@ class SQLAlchemyAdminCsrfRepository:
         )
         consumed = await self._session.scalar(statement) is not None
         if consumed:
-            await self._ensure_quota()
+            if not postgresql:
+                await self._ensure_quota()
             await self._decrement_quota(1)
         return consumed
 
@@ -203,6 +225,17 @@ class SQLAlchemyAdminCsrfRepository:
             .execution_options(synchronize_session=False)
         )
         return len(result.scalars().all())
+
+    def _is_postgresql(self) -> bool:
+        """只有 PostgreSQL 存在行级锁交错；SQLite 由整库写锁串行。"""
+        return bool(self._session.get_bind().dialect.name == "postgresql")
+
+    async def _lock_quota(self) -> None:
+        """初始化并以 FOR UPDATE 锁住配额单例行，作为所有 nonce 写操作的第一把锁。"""
+        await self._ensure_quota()
+        await self._session.scalar(
+            select(AdminCsrfQuota.id).where(AdminCsrfQuota.id == 1).with_for_update()
+        )
 
     async def _ensure_quota(self) -> None:
         """按数据库方言幂等初始化单例配额行。"""

@@ -56,6 +56,35 @@ class SQLAlchemyFaqCandidateRepository:
         )
         return list(result.all())
 
+    async def list_context_readonly(
+        self,
+        *,
+        now: datetime,
+        limit: int = 50,
+    ) -> list[KnowledgeCandidate]:
+        """只读返回与 `list_context` 同一时刻等价的候选上下文，绝不写库。
+
+        供管理员调试预览使用：不执行 `reopen_expired` 的 UPDATE、出现明细删除和
+        `faq_candidate.reopen` 审计，而是把「关闭期已满、下一次真实读取会被重开」的
+        候选视同开放。排序模拟重开后的结果：重开行的 `updated_at` 会被刷新为当前时间，
+        因此先排到期重开行（同一时刻内按 id 倒序），再按原开放行的更新时间倒序。
+        """
+        expired = (KnowledgeCandidate.status == KnowledgeCandidateStatus.SNOOZED) & (
+            KnowledgeCandidate.snoozed_until <= now
+        )
+        result = await self._session.scalars(
+            select(KnowledgeCandidate)
+            .where((KnowledgeCandidate.status == KnowledgeCandidateStatus.OPEN) | expired)
+            .order_by(
+                case((expired, 1), else_=0).desc(),
+                case((expired, KnowledgeCandidate.id), else_=0).desc(),
+                KnowledgeCandidate.updated_at.desc(),
+                KnowledgeCandidate.id.desc(),
+            )
+            .limit(limit)
+        )
+        return list(result.all())
+
     async def get_or_create(
         self,
         *,

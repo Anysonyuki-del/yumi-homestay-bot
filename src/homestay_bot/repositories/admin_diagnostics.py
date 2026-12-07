@@ -219,6 +219,20 @@ class SQLAlchemyAdminDiagnosticsRepository:
         )
         return tuple(DebugProperty(id=int(row.id), title=str(row.title)) for row in rows)
 
+    async def list_debug_room_numbers(self) -> frozenset[str]:
+        """只读返回启用房源的非空房号集合，供调试诊断绑定规划里的数字房号。
+
+        规划器只校验 target_room 是原文数字串；不在启用房号集合里的数字可能是客人
+        原文里的其他编号，调试页一律不展示。
+        """
+        rows = await self._session.scalars(
+            select(PropertyProfile.room_number).where(
+                PropertyProfile.is_active.is_(True),
+                PropertyProfile.room_number.is_not(None),
+            )
+        )
+        return frozenset(str(value).strip() for value in rows if value and str(value).strip())
+
     async def record_debug_preview(self, **details: object) -> None:
         """写入白名单调试元数据，不保存问题、回复或外部身份。"""
         actor_employee_id = details.get("actor_employee_id")

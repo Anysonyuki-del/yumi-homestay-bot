@@ -1562,6 +1562,29 @@ class SessionFaqCandidateRepository:
             return candidates
 
 
+class ReadOnlySessionFaqCandidateRepository:
+    """管理员调试预览专用的 FAQ 候选目录：只读 SELECT，不重开到期候选、不写审计。
+
+    调试台承诺零业务与知识写入，生产客人路径仍用 `SessionFaqCandidateRepository`
+    在读取时提交到期重开；两者返回的候选集合等价，只差调试侧不落库。
+    """
+
+    def __init__(self, factory: async_sessionmaker[AsyncSession]) -> None:
+        """保存数据库会话工厂。"""
+        self._factory = factory
+
+    async def list_context(
+        self,
+        *,
+        now: datetime,
+    ) -> list[Any]:
+        """在独立短会话中只读取当前有效候选；会话关闭即回滚，不提交任何写入。"""
+        async with self._factory() as session:
+            return await SQLAlchemyFaqCandidateRepository(session).list_context_readonly(
+                now=now
+            )
+
+
 class SessionAdminAuthService:
     """为每个管理员认证动作创建独立短事务。"""
 
@@ -2310,6 +2333,11 @@ class SessionDebugPropertyRepository:
         """读取表单房源目录并立即关闭会话。"""
         async with self._factory() as session:
             return await SQLAlchemyAdminDiagnosticsRepository(session).list_debug_properties()
+
+    async def list_debug_room_numbers(self) -> frozenset[str]:
+        """读取启用房号集合并立即关闭会话，只用于调试诊断绑定可信房号。"""
+        async with self._factory() as session:
+            return await SQLAlchemyAdminDiagnosticsRepository(session).list_debug_room_numbers()
 
 
 class SessionDebugAuditRepository:
@@ -4862,6 +4890,42 @@ def _clear_lifespan_state(app: FastAPI) -> None:
             delattr(app.state, state_name)
 
 
+async def build_application_runtime_bundle(
+    snapshot: RuntimeConfigSnapshot,
+    *,
+    revision: int,
+    factory: async_sessionmaker[AsyncSession],
+    callback_queue: Any,
+    hostex_event_recorder: Any,
+    knowledge: Any,
+    safety_hmac_key: bytes,
+    web_search_status_setter: Callable[[Any], None],
+    external_call_recorder: Any = None,
+) -> RuntimeClientBundle:
+    """生产唯一的运行时 bundle 装配：两份 FAQ 候选上下文在这里按用途绑定。
+
+    客人 assistant 用 `SessionFaqCandidateRepository`（读取时提交到期重开）；调试预览
+    assistant 用 `ReadOnlySessionFaqCandidateRepository`（只读，兑现调试台零知识写入）。
+    抽成模块级函数是为了让副作用测试直接走这条真实装配，而不是在测试里复刻一份
+    `build_runtime_client_bundle` 调用，避免装配写错（交错传参或漏传）时无测试发现。
+    """
+    return await build_runtime_client_bundle(
+        snapshot,
+        revision=revision,
+        callback_queue=callback_queue,
+        hostex_event_recorder=hostex_event_recorder,
+        knowledge=knowledge,
+        faq_candidate_context=FaqCandidateContextService(SessionFaqCandidateRepository(factory)),
+        debug_faq_candidate_context=FaqCandidateContextService(
+            ReadOnlySessionFaqCandidateRepository(factory)
+        ),
+        safety_hmac_key=safety_hmac_key,
+        web_search_status_setter=web_search_status_setter,
+        external_call_recorder=external_call_recorder,
+        knowledge_vectors=SessionKnowledgeVectorStore(factory),
+    )
+
+
 @asynccontextmanager
 async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """先装配安全后台，再按数据库优先来源启用外部客户端和 worker。"""
@@ -5075,7 +5139,6 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     queue = DurableJobQueue(factory)
     knowledge = KnowledgeService(SessionKnowledgeRepository(factory))
-    faq_candidate_context = FaqCandidateContextService(SessionFaqCandidateRepository(factory))
     event_recorder = SessionHostexEventRecorder(factory)
     runtime_registry: RuntimeClientRegistry | None = None
     background_tasks: list[asyncio.Task[None]] = []
@@ -5087,17 +5150,16 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
         revision: int,
     ) -> RuntimeClientBundle:
         """复用启动期稳定依赖构造一个可原子发布的候选bundle。"""
-        return await build_runtime_client_bundle(
+        return await build_application_runtime_bundle(
             snapshot,
             revision=revision,
+            factory=factory,
             callback_queue=queue,
             hostex_event_recorder=event_recorder,
             knowledge=knowledge,
-            faq_candidate_context=faq_candidate_context,
             safety_hmac_key=bootstrap.session_secret.encode(),
             web_search_status_setter=web_search_state.set,
             external_call_recorder=record_external_call,
-            knowledge_vectors=SessionKnowledgeVectorStore(factory),
         )
 
     async def handle_message(

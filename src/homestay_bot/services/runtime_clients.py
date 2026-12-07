@@ -85,6 +85,10 @@ class RuntimeClientBundle:
     # 语义检索开启时才有值：向量补齐循环用它按当前配置版本生成向量。
     knowledge_embedder: Any | None = None
     embedding_model: str | None = None
+    # 管理员调试预览专用 assistant：与 `assistant` 共享同一组客户端和配置，只把 FAQ 候选
+    # 上下文换成只读实现，保证调试台零知识写入；未装配时调试预览失败关闭，不回退到会写库的
+    # 客人 assistant。
+    debug_assistant: Any | None = None
     _close_state: _BundleCloseState = field(
         default_factory=_BundleCloseState,
         repr=False,
@@ -372,11 +376,14 @@ async def build_runtime_client_bundle(
     outbound_url_policy: OutboundUrlPolicy | None = None,
     external_call_recorder: Any = None,
     knowledge_vectors: Any | None = None,
+    debug_faq_candidate_context: Any | None = None,
 ) -> RuntimeClientBundle:
     """从完整快照构造一个 revision 的生产客户端，并明确连接池所有权。
 
     语义检索只在快照开启且提供了向量存储时启用：构造 embedding 客户端，回复
     助手改用带语义召回的知识服务；关闭时不创建任何对外连接。
+    传入 `debug_faq_candidate_context` 时额外构造调试预览专用 assistant，它与客人
+    assistant 共享全部客户端，只换用只读 FAQ 候选上下文，不新增任何外部连接。
     """
     snapshot.validate()
     policy = outbound_url_policy or OutboundUrlPolicy()
@@ -475,16 +482,26 @@ async def build_runtime_client_bundle(
             status_setter=web_search_status_setter,
         )
         reminder_weather = TourismReminderWeatherProvider(tourism_searcher)
-        assistant = DeepSeekGuestAssistant(
-            chat_client=deepseek_chat,
-            tourism_searcher=tourism_searcher,
-            knowledge=assistant_knowledge,
-            model=snapshot.deepseek_model,
-            safety_hmac_key=safety_hmac_key,
-            tool_executor=HostexReadOnlyToolExecutor(hostex),
-            faq_candidate_context=faq_candidate_context,
-            # 生产每轮先产生轮次计划（回复泛用化 Spec P1，V-a）。
-            plan_turns=True,
+
+        def build_assistant(candidate_context: Any) -> DeepSeekGuestAssistant:
+            """按同一快照与共享客户端构造回复助手，只允许 FAQ 候选上下文不同。"""
+            return DeepSeekGuestAssistant(
+                chat_client=deepseek_chat,
+                tourism_searcher=tourism_searcher,
+                knowledge=assistant_knowledge,
+                model=snapshot.deepseek_model,
+                safety_hmac_key=safety_hmac_key,
+                tool_executor=HostexReadOnlyToolExecutor(hostex),
+                faq_candidate_context=candidate_context,
+                # 生产每轮先产生轮次计划（回复泛用化 Spec P1，V-a）。
+                plan_turns=True,
+            )
+
+        assistant = build_assistant(faq_candidate_context)
+        debug_assistant = (
+            build_assistant(debug_faq_candidate_context)
+            if debug_faq_candidate_context is not None
+            else None
         )
         duty_userids = parse_duty_userids(snapshot.wecom_duty_userids)
         return RuntimeClientBundle(
@@ -493,6 +510,7 @@ async def build_runtime_client_bundle(
             wecom=wecom,
             contact_client=contact_client,
             assistant=assistant,
+            debug_assistant=debug_assistant,
             delivery_rewriter=DeepSeekDeliveryRewriter(
                 client=deepseek_chat,
                 model=snapshot.deepseek_model,

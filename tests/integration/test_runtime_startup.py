@@ -314,6 +314,7 @@ async def test_repair_only_first_activation_starts_runtime_without_restart(
         "webhook-token",
         object(),  # type: ignore[arg-type]
     )
+    bundle_kwargs: list[dict[str, object]] = []
 
     async def build_bundle(
         snapshot: RuntimeConfigSnapshot,
@@ -323,6 +324,7 @@ async def test_repair_only_first_activation_starts_runtime_without_restart(
     ) -> RuntimeClientBundle:
         """构造不联网但字段完整的首次运行bundle。"""
         snapshot.validate()
+        bundle_kwargs.append(kwargs)
         return _runtime_bundle(
             snapshot,
             revision,
@@ -390,6 +392,14 @@ async def test_repair_only_first_activation_starts_runtime_without_restart(
         registry = test_app.state.runtime_client_registry
         assert (await registry.status()).revision == result.revision
         assert started_tasks == 8
+        # 生命周期装配必须经 build_application_runtime_bundle：调试侧只读 FAQ 仓储，
+        # 客人侧仍是读取时提交到期重开的仓储（两者传错或漏传都会在这里暴露）。
+        assert bundle_kwargs
+        for kwargs in bundle_kwargs:
+            guest = kwargs["faq_candidate_context"]._repository  # type: ignore[attr-defined]
+            debug = kwargs["debug_faq_candidate_context"]._repository  # type: ignore[attr-defined]
+            assert type(guest) is application.SessionFaqCandidateRepository
+            assert type(debug) is application.ReadOnlySessionFaqCandidateRepository
         health = await test_app.state.health_service.check()
         assert health["configuration"] == "ok"
         assert health["wecom_contact_sync"] == "ok"
