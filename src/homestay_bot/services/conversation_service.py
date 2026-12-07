@@ -44,6 +44,8 @@ from homestay_bot.services.answer_policy import (
     FACILITY_CONFIRM_REPLY_ZH,
     TASK_CONFIRM_REPLY_EN,
     TASK_CONFIRM_REPLY_ZH,
+    TASK_REGISTERED_REPLY_EN,
+    TASK_REGISTERED_REPLY_ZH,
     TaskResolution,
     agitated_cleared_by_plan,
     facility_fault_exclusion,
@@ -2261,11 +2263,7 @@ class ConversationService:
                 else "您的请求已登记，但管家通知未成功，请直接联系管家。"
             )
         decision.action_result.notification_queued = True
-        return (
-            "Your request is registered and a staff notification is queued; it awaits confirmation."
-            if english
-            else "您的请求已登记，管家通知已提交，尚待管家确认。"
-        )
+        return TASK_REGISTERED_REPLY_EN if english else TASK_REGISTERED_REPLY_ZH
 
     async def _track_frequent_faq(
         self,

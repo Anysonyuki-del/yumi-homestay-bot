@@ -26,19 +26,14 @@ from homestay_bot.integrations.deepseek_client import (
     AssistantToolTrace,
     _main_system_prompt,
 )
-from homestay_bot.services.answer_policy import (
-    handoff_reason,
-    is_booking_action_request,
-    is_service_request,
-)
 from homestay_bot.services.context_retention import CustomerModelContext
+from homestay_bot.services.final_reply import FinalReply, compose_final_reply
 from homestay_bot.services.guest_reply_policy import (
     _INTERNAL_TERM,
     contains_sensitive_guest_text,
     redact_sensitive_guest_text,
     split_guest_reply,
 )
-from homestay_bot.services.reply_plan import prepare_planned_reply
 from homestay_bot.services.sensitive_text import _REDACTION_RULES
 from homestay_bot.services.stay_date_range import validate_stay_date_range
 from homestay_bot.services.turn_plan import PLAN_KINDS, PLANNER_PROMPT_ZH
@@ -331,6 +326,9 @@ class DebugPreviewResult:
     plan_summary: DebugPlanSummary = DebugPlanSummary(status="none", failure_label=None, items=())
     gap_summaries: tuple[DebugGapSummary, ...] = ()
     evidence_refs: tuple[DebugEvidenceRef, ...] = ()
+    # 页面展示的意图：优先取已核验计划的事项类别（生产路由与登记的依据），模型自由填写的
+    # `intent` 只在没有可用计划时兜底；`intent` 字段本身保留白名单码供审计。
+    intent_label: str = "未识别"
 
 
 class DebugPropertyRepositoryPort(Protocol):
@@ -639,6 +637,42 @@ def _sanitize_debug_outbound(text: str) -> str:
 # 诊断白名单投影
 # ---------------------------------------------------------------------------
 
+_SIMULATED_SUFFIX = "；收尾按登记与通知都成功预览，未实际写入或发送。"
+
+
+def _simulated_action(composed: FinalReply) -> str | None:
+    """按与生产同一份路由结论描述本轮会发生的动作；只描述，不执行。"""
+    if composed.route == "emergency":
+        return "仅模拟：发送固定安全提示、切换人工并通知值班管家；未实际写入或发送。"
+    prefix = "先发可能危险的避险提醒并通知管家，" if composed.prefix else ""
+    resolution = composed.resolution
+    if resolution.register:
+        what = "登记维修请求并提交管家通知" if composed.route == "facility" else (
+            "登记待确认请求并提交管家通知"
+        )
+        return f"仅模拟：{prefix}{what}{_SIMULATED_SUFFIX}"
+    if resolution.ask_confirm or (composed.route == "facility" and not resolution.planned):
+        return f"仅模拟：{prefix}本轮不登记，先请客人回复确认；未实际写入或发送。"
+    if composed.handoff_reason:
+        return f"仅模拟：{prefix}切换人工并通知管家；未实际写入或发送。"
+    if prefix:
+        return f"仅模拟：{prefix.rstrip('，')}；未实际写入或发送。"
+    return None
+
+
+def _intent_label(intent: str, plan: DebugPlanSummary) -> str:
+    """意图展示优先用已核验计划的有效事项类别，与人工确认、任务等诊断同一来源。
+
+    模型的 `intent` 是自由字符串，名单外的写法（repair_request 等）会被降级为 unknown，
+    单独展示会和计划、任务诊断互相矛盾，所以只在没有可用计划时兜底。
+    """
+    kinds = list(
+        dict.fromkeys(item.kind_label for item in plan.items if item.valid)
+    ) if plan.status == "ok" else []
+    if kinds:
+        return "、".join(kinds)
+    return intent if intent not in {"unknown", "unavailable"} else "未识别"
+
 
 def _stage_label(name: str) -> str | None:
     """白名单阶段的中文标签；未知阶段返回 None 表示丢弃。"""
@@ -916,32 +950,25 @@ class AdminDebugService:
                 intent = normalize_debug_intent(decision.intent)
                 succeeded = True
                 safe_traces = tuple(trace for trace in traces if trace.name in DEBUG_TOOL_NAMES)
-                # 调试复用事实分项和实际发送前排版；不调用任务、通知或订单写入口。
+                # 与门禁共用会话服务出口的离线镜像：路由、设施建议、承诺过滤与登记收尾
+                # 都按生产判据组装；不调用任务、通知或订单写入口。
                 parts = tuple(decision.reply_parts)
-                risk = handoff_reason(masked_question) or decision.handoff_reason
-                reply = prepare_planned_reply(
-                    parts, fallback=decision.reply_text, language=command.language,
-                    question=masked_question, high_risk=bool(risk),
-                )
+                composed = compose_final_reply(decision, masked_question, command.language)
+                risk = composed.handoff_reason
                 # 先净化完整回复再拆气泡：按字节拆分可能把跨界凭据切成两半逃过检测。
-                safe_reply = _sanitize_debug_outbound(reply)
-                guest_messages = tuple(
+                safe_reply = _sanitize_debug_outbound(composed.final)
+                # 可能危险的避险提醒在生产是先行单独发出的一条，预览同样单列为第一个气泡。
+                prefix_messages = (
+                    (_sanitize_debug_outbound(composed.prefix),) if composed.prefix else ()
+                )
+                guest_messages = prefix_messages + tuple(
                     _sanitize_debug_outbound(message)
                     for message in split_guest_reply(safe_reply, command.language)
                 )
-                simulated_action = None
-                if is_booking_action_request(masked_question) or (
-                    is_service_request(masked_question)
-                    and (decision.task_suggestion or decision.staff_confirmation_required)
-                ):
-                    simulated_action = "仅模拟：登记待确认请求并提交管家通知；未实际写入或发送。"
-                elif decision.facility_issue and decision.facility_issue.scope not in {
-                    "private",
-                    "external",
-                }:
-                    simulated_action = "仅模拟：登记设施处理请求并提交管家通知；未实际写入或发送。"
+                simulated_action = _simulated_action(composed)
                 stage_timings, total_stage_ms = _project_stage_timings(stages)
                 room_numbers = await self._properties.list_debug_room_numbers()
+                plan_summary = _project_plan(decision.turn_plan, room_numbers)
                 staff_required = bool(decision.staff_confirmation_required)
                 facility = decision.facility_issue
                 task = decision.task_suggestion
@@ -950,6 +977,7 @@ class AdminDebugService:
                     guest_messages=guest_messages,
                     simulated_action=simulated_action,
                     intent=intent,
+                    intent_label=_intent_label(intent, plan_summary),
                     confidence=float(decision.confidence),
                     knowledge_gap=bool(decision.knowledge_gap),
                     tool_trace=safe_traces,
@@ -985,7 +1013,7 @@ class AdminDebugService:
                     ),
                     stage_timings=stage_timings,
                     total_stage_ms=total_stage_ms,
-                    plan_summary=_project_plan(decision.turn_plan, room_numbers),
+                    plan_summary=plan_summary,
                     gap_summaries=_project_gaps(decision.gap_units),
                     evidence_refs=_project_evidence(parts),
                 )

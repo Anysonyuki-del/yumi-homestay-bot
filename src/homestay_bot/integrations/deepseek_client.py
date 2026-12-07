@@ -825,6 +825,15 @@ def _record_stage(
         sink(name, max(0, round((monotonic() - started) * 1000)))
 
 
+# 超过该字数的普通回复才交给模型二次精简。
+_REFINE_MIN_CHARS = 1000
+
+
+def _needs_refinement(reply_text: str) -> bool:
+    """普通回复是否需要二次精简；`_refine_reply` 与阶段计时共用同一判据。"""
+    return len(reply_text) > _REFINE_MIN_CHARS
+
+
 _REFERENCE_PRICE_NOTE = "参考价，以实际下单为准；是否可住以 stay_available 为准"
 
 
@@ -3959,7 +3968,7 @@ class DeepSeekGuestAssistant:
         force: bool = False,
     ) -> str:
         """按需执行语义精简，失败时保留原文；旅游入口可强制排版。"""
-        if not force and len(reply_text) <= 1000:
+        if not force and not _needs_refinement(reply_text):
             return reply_text
 
         # 搜索日期与来源收尾已经由本地证据校验生成，只把正文交给模型精炼，
@@ -5183,7 +5192,11 @@ class DeepSeekGuestAssistant:
             # 证据计划或核验后的证据选择已接管：审核原文不再精炼改写。
             return self._with_price_clarification(ctx, decision)
         refined_reply = decision.reply_text
-        if state.model_calls < MODEL_BUDGET.main_calls:
+        # 只在真的要精简时计时：短回复直接原样返回，记一个 0ms 阶段会让调试台和
+        # 耗时日志误以为精简执行过。
+        if state.model_calls < MODEL_BUDGET.main_calls and _needs_refinement(
+            decision.reply_text
+        ):
             refine_started = monotonic()
             try:
                 refined_reply = await self._refine_reply(decision.reply_text)

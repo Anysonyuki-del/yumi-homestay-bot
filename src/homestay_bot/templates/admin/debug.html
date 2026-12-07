@@ -74,7 +74,7 @@
       <h2>诊断概览</h2>
       <div class="debug-meta">
         {{ ui.badge("revision " ~ result.revision, "neutral") }}
-        {{ ui.badge("意图 " ~ result.intent, "info") }}
+        {{ ui.badge("意图 " ~ result.intent_label, "info") }}
         {{ ui.badge("置信度 " ~ ("%.2f" | format(result.confidence)), "neutral") }}
         {{ ui.badge(result.customer_mode_label, "neutral") }}
       </div>

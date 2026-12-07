@@ -483,6 +483,11 @@ TASK_CONFIRM_REPLY_ZH = "请问需要我们现在为您安排什么？确认后�
 TASK_CONFIRM_REPLY_EN = (
     "What would you like us to arrange for you now? Once you confirm, I'll register it right away."
 )
+# 请求登记且管家通知入队后的固定收尾；会话服务与离线出口镜像（final_reply）共用。
+TASK_REGISTERED_REPLY_ZH = "您的请求已登记，管家通知已提交，尚待管家确认。"
+TASK_REGISTERED_REPLY_EN = (
+    "Your request is registered and a staff notification is queued; it awaits confirmation."
+)
 FACILITY_CONFIRM_REPLY_ZH = "如需安排维修，请回复确认，确认后我马上登记。"
 FACILITY_CONFIRM_REPLY_EN = (
     "If you'd like us to arrange a repair, please reply to confirm and I'll register it right away."

@@ -48,6 +48,7 @@ REPLY_PATHS=(
   src/homestay_bot/services/fact_policy.py
   src/homestay_bot/services/faq_candidate_context.py
   src/homestay_bot/services/faq_candidate_service.py
+  src/homestay_bot/services/final_reply.py
   src/homestay_bot/services/guest_reply_policy.py
   src/homestay_bot/services/guest_verification.py
   src/homestay_bot/services/item_coverage.py

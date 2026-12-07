@@ -627,24 +627,15 @@ class _Runner:
         from homestay_bot.integrations.deepseek_tourism import DeepSeekTourismSearcher
         from homestay_bot.services.context_retention import CustomerModelContext
         from homestay_bot.services.conversation_service import ConversationService
-        from homestay_bot.services.guest_reply_policy import (
-            prepare_facility_advice_reply,
-        )
+        from homestay_bot.services.final_reply import compose_final_reply
         from homestay_bot.services.knowledge_service import KnowledgeService
-        from homestay_bot.services.reply_plan import prepare_planned_reply
 
         messages = [
             item for item in scenario["messages"] if item.get("role") in {"user", "assistant"}
         ]
         question = next(item["content"] for item in reversed(messages) if item["role"] == "user")
         language = ConversationService._detect_language(question, Language.ZH)
-        from homestay_bot.services.answer_policy import (
-            TASK_CONFIRM_REPLY_EN,
-            TASK_CONFIRM_REPLY_ZH,
-            agitated_cleared_by_plan,
-            resolve_task_request,
-        )
-        from homestay_bot.services.turn_plan import plan_risks, usable_plan
+        from homestay_bot.services.answer_policy import agitated_cleared_by_plan
 
         routed = pre_route(scenario, self._entries, language)
         trace["question"] = question
@@ -732,94 +723,26 @@ class _Runner:
             stage_timing_sink=lambda name, ms: stages.append((name, ms)),
             turn_plan=turn_plan,
         )
-        plan = usable_plan(decision.turn_plan, question)
-        hazard = next(
-            (
-                risk.split(":", 1)[1]
-                for risk in sorted(plan_risks(plan))
-                if risk.startswith("current_hazard:")
-            ),
-            None,
+        # 模型之后的路由与正文与调试台共用一份离线镜像（services.final_reply）。门禁不执行
+        # 真实的任务登记与员工通知，登记收尾用固定占位，不生成「已提交」这类成功结论；
+        # 登记与通知是否成功由会话服务的集成测试单独证明（Spec P0，R3）。
+        composed = compose_final_reply(
+            decision, question, language, registered_closing=_FACILITY_ACTION_PLACEHOLDER
         )
-        if hazard is not None:
-            # 线上计划判为当前危险时升级完整处置（只升不降），门禁同样走固定安全回复。
-            from homestay_bot.services.emergency_service import (
-                EmergencyClassification,
-                EmergencyService,
-            )
+        if composed.route == "emergency":
             return {
                 "route": "emergency",
-                "final": EmergencyService().safety_reply(
-                    EmergencyClassification(True, hazard), language
-                ),
+                "final": composed.final,
                 "stages": stages,
                 "plan": plan_summary(decision.turn_plan, question),
             }
-        # 会话在设施分支之前处理模型升级的紧急事件；门禁同样使用固定安全回复。
-        if decision.handoff_reason in {
-            "emergency:fire", "emergency:gas", "emergency:electric",
-            "emergency:medical", "emergency:violence",
-        }:
-            from homestay_bot.services.emergency_service import (
-                EmergencyClassification,
-                EmergencyService,
-            )
-            return {
-                "route": "emergency",
-                "final": EmergencyService().safety_reply(
-                    EmergencyClassification(True, decision.handoff_reason.split(":", 1)[1]),
-                    language,
-                ),
-                "plan": plan_summary(decision.turn_plan, question),
-            }
-        resolution = resolve_task_request(plan, question)
-        # 与会话层同一判据：计划判定没有当前故障时不进设施流程（Spec §2.5）。
-        facility = (
-            not decision.handoff_reason
-            and ConversationService._is_facility_issue(question, decision)
-            and (plan is None or resolution.safety_tip)
-        )
-        english = language is Language.EN
-        if facility:
-            # 门禁不执行真实的任务登记与员工通知，登记收尾用固定占位，不生成「已提交」这类
-            # 成功结论；登记与通知是否成功由会话服务的集成测试单独证明（Spec P0，R3）。
-            # 不登记时与线上同一文案：请客人确认（D14）或不加收尾。
-            from homestay_bot.services.answer_policy import (
-                FACILITY_CONFIRM_REPLY_EN,
-                FACILITY_CONFIRM_REPLY_ZH,
-            )
-            closing = (
-                _FACILITY_ACTION_PLACEHOLDER
-                if resolution.register
-                else (FACILITY_CONFIRM_REPLY_EN if english else FACILITY_CONFIRM_REPLY_ZH)
-                if resolution.ask_confirm or not resolution.planned
-                else ""
-            )
-            final = prepare_facility_advice_reply(
-                decision.facility_advice, language, action_reply=closing,
-                safety_tip=resolution.safety_tip,
-            )
-        else:
-            final = prepare_planned_reply(
-                decision.reply_parts,
-                fallback=decision.reply_text,
-                language=language,
-                high_risk=bool(decision.handoff_reason),
-                question=question,
-            )
-            if resolution.register:
-                # 线上会接上实际登记结果；模型正文被出口过滤成中性兜底时只发登记结果。
-                from homestay_bot.services.guest_reply_policy import unconfirmed_fallback
-
-                if final.strip() == unconfirmed_fallback(language):
-                    final = ""
-                final = f"{final}\n\n{_FACILITY_ACTION_PLACEHOLDER}".lstrip("\n")
-            elif resolution.ask_confirm:
-                # 规划失败或关联不明时线上回确认话术（D13），门禁照样附上。
-                confirm = TASK_CONFIRM_REPLY_EN if english else TASK_CONFIRM_REPLY_ZH
-                final = f"{final}\n\n{confirm}"
+        final = composed.final
+        if composed.prefix:
+            # 线上可能危险的避险提醒先单独发出，客人两条都会收到。
+            final = f"{composed.prefix}\n\n{final}"
+        resolution = composed.resolution
         return {
-            "route": "facility" if facility else "model",
+            "route": composed.route,
             "final": final,
             "tools": tools.calls,
             "traces": traces,

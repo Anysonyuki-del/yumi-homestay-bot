@@ -310,7 +310,8 @@ def test_debug_workbench_without_javascript_navigates_submits_and_retries_errors
         assert "房间空调不制冷" not in page.content()
         page.locator("input[name=customer_mode][value=in_house]").check()
         page.select_option("select[name=property_id]", "11")
-        page.fill("textarea[name=question]", "房间空调不制冷")
+        # 重试换成非设施问题：设施故障按生产出口只发一条固定建议，这里要看多气泡排版。
+        page.fill("textarea[name=question]", "附近有什么好吃的推荐？")
         _submit_and_wait(page)
         assert page.locator(".debug-bubble--bot").count() == 2
         assert "模拟在住" in page.locator(".debug-diff-banner").inner_text()

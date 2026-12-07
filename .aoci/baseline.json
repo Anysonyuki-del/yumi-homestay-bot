@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-05T09:00:05Z",
-  "updated_at": "2026-12-07T18:25:43Z",
+  "updated_at": "2026-12-07T19:07:56Z",
   "files": {
     ".codex/hooks.json": {
       "role": "index",
@@ -71,9 +71,9 @@
     },
     "CHANGELOG.md": {
       "role": "index",
-      "sha256": "76e01345ebd17d55fc91bbea178c50995c088a78ddfb9fea509f9c5d896a57f1",
-      "size": 222583,
-      "normalized_sha256": "76e01345ebd17d55fc91bbea178c50995c088a78ddfb9fea509f9c5d896a57f1"
+      "sha256": "6f461e47270f6d2d1308db8c86cf80b081f8d8e7fafd418e85660970031108d6",
+      "size": 224138,
+      "normalized_sha256": "6f461e47270f6d2d1308db8c86cf80b081f8d8e7fafd418e85660970031108d6"
     },
     "DESIGN.md": {
       "role": "index",
@@ -119,9 +119,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "47ed6e92df2a9635e56f3fdaa4700f01bfa8e56cb978ea85fad965cf16fa4f4c",
-      "size": 188311,
-      "normalized_sha256": "47ed6e92df2a9635e56f3fdaa4700f01bfa8e56cb978ea85fad965cf16fa4f4c"
+      "sha256": "97918e9ce23a0063acc4f455df7e69ec7ca5f15896a7b93a50038b4b77750c9c",
+      "size": 189807,
+      "normalized_sha256": "97918e9ce23a0063acc4f455df7e69ec7ca5f15896a7b93a50038b4b77750c9c"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1292,9 +1292,9 @@
     },
     "pyproject.toml": {
       "role": "index",
-      "sha256": "8da45525bc3740aedaa7f4295526c778aa20cb26223b1457bba646ba3db4df01",
+      "sha256": "8ee604fe4b7dd22f5f652ed82ce439e156bda8062517dfd3acf3833d12974544",
       "size": 1284,
-      "normalized_sha256": "8da45525bc3740aedaa7f4295526c778aa20cb26223b1457bba646ba3db4df01"
+      "normalized_sha256": "8ee604fe4b7dd22f5f652ed82ce439e156bda8062517dfd3acf3833d12974544"
     },
     "requirements.lock": {
       "role": "index",
@@ -1304,9 +1304,9 @@
     },
     "scripts/release/reply_gate.sh": {
       "role": "index",
-      "sha256": "f3e11913d62af74d66e3fa7418284e6aa66152581bb3d90119b48354c72f8764",
-      "size": 10976,
-      "normalized_sha256": "f3e11913d62af74d66e3fa7418284e6aa66152581bb3d90119b48354c72f8764"
+      "sha256": "0fed933e274ed0889d708acf5420385134c095dd580b02a10803f9d993468fef",
+      "size": 11019,
+      "normalized_sha256": "0fed933e274ed0889d708acf5420385134c095dd580b02a10803f9d993468fef"
     },
     "src/homestay_bot/__init__.py": {
       "role": "index",
@@ -1394,9 +1394,9 @@
     },
     "src/homestay_bot/integrations/deepseek_client.py": {
       "role": "index",
-      "sha256": "1ac8f42affe3df0c0a2d11eb61ced225188f9425279a1fcfda8456b89ef6bddc",
-      "size": 270116,
-      "normalized_sha256": "1ac8f42affe3df0c0a2d11eb61ced225188f9425279a1fcfda8456b89ef6bddc"
+      "sha256": "bf0869b6d5422be384866cc2d027ba976577ab51b6bdae951e6bcf9ff23858cc",
+      "size": 270642,
+      "normalized_sha256": "bf0869b6d5422be384866cc2d027ba976577ab51b6bdae951e6bcf9ff23858cc"
     },
     "src/homestay_bot/integrations/deepseek_complaint.py": {
       "role": "index",
@@ -1790,9 +1790,9 @@
     },
     "src/homestay_bot/services/admin_debug_service.py": {
       "role": "index",
-      "sha256": "4dbd35fb478add1c3b479e27b601d7b10e693ba32a5982dacfe3543535c18b89",
-      "size": 44926,
-      "normalized_sha256": "4dbd35fb478add1c3b479e27b601d7b10e693ba32a5982dacfe3543535c18b89"
+      "sha256": "a5f03559586a307d201ba2ab8abdde05af1718ca4e6daaa91e8bfd04352ee932",
+      "size": 46703,
+      "normalized_sha256": "a5f03559586a307d201ba2ab8abdde05af1718ca4e6daaa91e8bfd04352ee932"
     },
     "src/homestay_bot/services/admin_diagnostics_service.py": {
       "role": "index",
@@ -1814,9 +1814,9 @@
     },
     "src/homestay_bot/services/answer_policy.py": {
       "role": "index",
-      "sha256": "5a98d26d03f8c3af1f51b3e3789809ec0c862d59c88d17db3ac7421a6099e085",
-      "size": 23436,
-      "normalized_sha256": "5a98d26d03f8c3af1f51b3e3789809ec0c862d59c88d17db3ac7421a6099e085"
+      "sha256": "1a1817220d9a9222ea38ab14ea910e3b111a26a77dfb2653c1e2450cedaad297",
+      "size": 23775,
+      "normalized_sha256": "1a1817220d9a9222ea38ab14ea910e3b111a26a77dfb2653c1e2450cedaad297"
     },
     "src/homestay_bot/services/approval_page_service.py": {
       "role": "index",
@@ -1880,9 +1880,9 @@
     },
     "src/homestay_bot/services/conversation_service.py": {
       "role": "index",
-      "sha256": "b380c3ffb782d3ef55235c63af65133a2a97adfd578dcf5a85a344d2da8c439c",
-      "size": 125963,
-      "normalized_sha256": "b380c3ffb782d3ef55235c63af65133a2a97adfd578dcf5a85a344d2da8c439c"
+      "sha256": "8ecc28668b21ed2709b13db48e5bdb369ea6d4bf38aa1c42eda7c11c6a2e6b29",
+      "size": 125864,
+      "normalized_sha256": "8ecc28668b21ed2709b13db48e5bdb369ea6d4bf38aa1c42eda7c11c6a2e6b29"
     },
     "src/homestay_bot/services/credential_delivery.py": {
       "role": "index",
@@ -1955,6 +1955,12 @@
       "sha256": "426b781481586ba9bba1227041d8523c34727f2a3aa10b31a19ce67e4699df79",
       "size": 11574,
       "normalized_sha256": "426b781481586ba9bba1227041d8523c34727f2a3aa10b31a19ce67e4699df79"
+    },
+    "src/homestay_bot/services/final_reply.py": {
+      "role": "index",
+      "sha256": "c75cb8ab8727b38caded2d1bc7e1bcab0540667a7a067d825ef546f08634ae99",
+      "size": 7339,
+      "normalized_sha256": "c75cb8ab8727b38caded2d1bc7e1bcab0540667a7a067d825ef546f08634ae99"
     },
     "src/homestay_bot/services/guest_reply_policy.py": {
       "role": "index",
@@ -2221,9 +2227,9 @@
     },
     "src/homestay_bot/templates/admin/debug.html": {
       "role": "index",
-      "sha256": "9aaee0420086226d506ac78bc3ffd5b1056ef6392d3bc5ae993f4247624ddfb1",
-      "size": 10131,
-      "normalized_sha256": "9aaee0420086226d506ac78bc3ffd5b1056ef6392d3bc5ae993f4247624ddfb1"
+      "sha256": "cd649b6659377d83a38b83d2f3c05e777ce72e0189e3b4f562ea64fe403352cd",
+      "size": 10137,
+      "normalized_sha256": "cd649b6659377d83a38b83d2f3c05e777ce72e0189e3b4f562ea64fe403352cd"
     },
     "src/homestay_bot/templates/admin/diagnostics.html": {
       "role": "index",
@@ -2449,9 +2455,9 @@
     },
     "src/homestay_bot/tools/reply_regression.py": {
       "role": "index",
-      "sha256": "553abfe1bd3e544c3640b679d6ce598a1eb6a5641846f877c3bc10e62330542e",
-      "size": 43424,
-      "normalized_sha256": "553abfe1bd3e544c3640b679d6ce598a1eb6a5641846f877c3bc10e62330542e"
+      "sha256": "4ca29483d4e4f187591607c4f3a98e4599d45081bd315b39b8642941800d5820",
+      "size": 39958,
+      "normalized_sha256": "4ca29483d4e4f187591607c4f3a98e4599d45081bd315b39b8642941800d5820"
     },
     "src/homestay_bot/version.py": {
       "role": "index",
@@ -2491,9 +2497,9 @@
     },
     "tests/browser/test_admin_debug_workbench.py": {
       "role": "observe",
-      "sha256": "ff05566ab0fc9a1d28d930b6f71f231853c298195c76b774ca9fff94aba50124",
-      "size": 17245,
-      "normalized_sha256": "ff05566ab0fc9a1d28d930b6f71f231853c298195c76b774ca9fff94aba50124"
+      "sha256": "95f5e01fa840d5a6bcd58e6f524830117721b999e76c1d54e19831f46ae5c4be",
+      "size": 17382,
+      "normalized_sha256": "95f5e01fa840d5a6bcd58e6f524830117721b999e76c1d54e19831f46ae5c4be"
     },
     "tests/browser/test_admin_interactions.py": {
       "role": "observe",
@@ -3187,9 +3193,9 @@
     },
     "tests/unit/test_deepseek_client.py": {
       "role": "observe",
-      "sha256": "1baaf10f32add0b4801be5cf6954af9dee98b2325549bf78706781b49a09998b",
-      "size": 144984,
-      "normalized_sha256": "1baaf10f32add0b4801be5cf6954af9dee98b2325549bf78706781b49a09998b"
+      "sha256": "352887e20c69c7b3d4c7b6a44de2d953293037c15f229a1ecceb6d13729176e3",
+      "size": 146286,
+      "normalized_sha256": "352887e20c69c7b3d4c7b6a44de2d953293037c15f229a1ecceb6d13729176e3"
     },
     "tests/unit/test_deepseek_complaint.py": {
       "role": "observe",
@@ -3268,6 +3274,12 @@
       "sha256": "3f5efeec55262795333ef6350896fd07bb97fe8ba0d56501010596f423d004d9",
       "size": 16386,
       "normalized_sha256": "3f5efeec55262795333ef6350896fd07bb97fe8ba0d56501010596f423d004d9"
+    },
+    "tests/unit/test_final_reply.py": {
+      "role": "observe",
+      "sha256": "0662c61f5309a49053b09b8bdbff0f48d3eb3b849859f648059d1cacfaff3e86",
+      "size": 10106,
+      "normalized_sha256": "0662c61f5309a49053b09b8bdbff0f48d3eb3b849859f648059d1cacfaff3e86"
     },
     "tests/unit/test_guest_reply_policy.py": {
       "role": "observe",

@@ -1169,6 +1169,41 @@ async def test_approved_knowledge_deterministically_clears_faq_candidate() -> No
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("reply_chars", "refined"), [(30, False), (1200, True)])
+async def test_refine_stage_is_timed_only_when_refinement_runs(
+    reply_chars: int, refined: bool
+) -> None:
+    """短回复不精简也不记「回复精简」阶段；否则调试台会把跳过显示成 0ms 执行过。"""
+    payload = decision_payload()
+    payload["reply_text"] = "需" * reply_chars
+    client = ChatClientStub(
+        [
+            json.dumps(payload, ensure_ascii=False),
+            json.dumps({"reply_text": "精简后。"}, ensure_ascii=False),
+        ]
+    )
+    assistant = DeepSeekGuestAssistant(
+        chat_client=client,
+        tourism_searcher=TourismStub(),
+        knowledge=KnowledgeStub(),
+        model="deepseek-v4-flash",
+        safety_hmac_key=b"test-key",
+    )
+    stages: list[str] = []
+
+    await assistant.respond(
+        guest_identifier="wm-guest",
+        language=Language.ZH,
+        messages=[{"role": "user", "content": "请详细说明。"}],
+        stage_timing_sink=lambda name, _ms: stages.append(name),
+    )
+
+    # 阶段记录与精简请求必须同进同退：有精简调用才有阶段，反之亦然。
+    assert ("refine" in stages) is refined
+    assert (len(client.chat.completions.requests) == 2) is refined
+
+
+@pytest.mark.asyncio
 async def test_long_general_reply_is_semantically_refined_once() -> None:
     """超过一千字的普通回复必须再调用一次 DeepSeek 精简选优。"""
     long_reply = "需要保留的原始内容。" * 120
@@ -3319,7 +3354,7 @@ async def test_a_reference_price_result_grounds_the_amount_in_the_reply() -> Non
 
 @pytest.mark.asyncio
 async def test_stage_timing_sink_reports_the_plain_reply_stages_in_order() -> None:
-    """普通问答：知识检索 → FAQ 候选 → 主模型调用 → 精炼，每段一个非负毫秒数。"""
+    """普通短问答：知识检索 → FAQ 候选 → 主模型调用，每段一个非负毫秒数；未精简不记精简。"""
     stages: list[tuple[str, int]] = []
     client = ChatClientStub([json.dumps(decision_payload(), ensure_ascii=False)])
     assistant = DeepSeekGuestAssistant(
@@ -3337,7 +3372,7 @@ async def test_stage_timing_sink_reports_the_plain_reply_stages_in_order() -> No
         stage_timing_sink=lambda name, ms: stages.append((name, ms)),
     )
 
-    assert [name for name, _ in stages] == ["knowledge", "faq_context", "main_call", "refine"]
+    assert [name for name, _ in stages] == ["knowledge", "faq_context", "main_call"]
     assert all(ms >= 0 for _, ms in stages)
 
 
