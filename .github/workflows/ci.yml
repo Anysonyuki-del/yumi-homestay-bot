@@ -10,6 +10,8 @@ permissions:
 env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   RUN_LIVE_CONTRACT_TESTS: "0"
+  # 与 tests/contract/test_deepseek_contract.py 的开关同名：CI 不调真实 DeepSeek。
+  RUN_DEEPSEEK_CONTRACT: "0"
 
 jobs:
   validate:

@@ -12,7 +12,9 @@
 #                         | skip（不跑）
 #                         | 逗号分隔的场景编号或类别；
 #         非全量必须同时给 REPLY_GATE_SCOPE_REASON，写进摘要，发布记录照抄。
-#         问题分类、知识检索、主模型提示或公共流程有改动时一律全量。
+#         问题分类、知识检索、主模型提示或公共流程有改动时一律全量：
+#         只有 SCOPED_OK_PATHS 里的旅游模块可以按范围跑，其余回复链路改动
+#         （或找不到上一个标签）时非 all 范围会被拒绝，退出码 3。
 # 退出码：0 通过或无需运行；1 不通过；其他 无法运行，按不通过处理。
 # 产出：.stage/reply-gate-<标签>.json（完整结果）、.md（发版记录摘要）、
 #       .baseline.json（纳入新通过场景后的基线，发布后随现场记录提交）。
@@ -68,6 +70,16 @@ REPLY_PATHS=(
   requirements.lock
 )
 
+# 允许按范围（REPLY_GATE_SCOPE 不是 all）运行的改动：只有旅游联网模块。
+# 原因：这两个文件只影响联网回答，tourism 范围能圈出受影响场景；其余回复链路
+# （问题分类、知识检索、主模型提示、公共回复流程、共用资料、依赖）影响全部场景，
+# 按判断挑场景容易漏（1.60.0 加一条联网规则就让「一句多问」失效），必须全量。
+# 名单必须是 REPLY_PATHS 的子集（tests/unit/test_release_scripts.py 会核对）。
+SCOPED_OK_PATHS=(
+  src/homestay_bot/integrations/deepseek_tourism.py
+  src/homestay_bot/integrations/tourism.py
+)
+
 PREV="${REPLY_GATE_PREVIOUS_TAG:-$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)}"
 if [ -n "$PREV" ]; then
   changed="$(git diff --name-only "$PREV" "$TAG" -- "${REPLY_PATHS[@]}")"
@@ -88,6 +100,32 @@ else
 fi
 
 SCOPE="${REPLY_GATE_SCOPE:-all}"
+# 缩小范围前先确认改动全部落在可按范围跑的名单里；必须在任何 ssh/scp 之前拒绝，
+# 避免误用 tourism、skip 或场景列表时漏掉受影响场景。
+if [ "$SCOPE" != "all" ]; then
+  full_reason=""
+  if [ -z "$PREV" ]; then
+    full_reason="  找不到上一个版本标签，无法确认改动范围"
+  else
+    while IFS= read -r path; do
+      [ -n "$path" ] || continue
+      allowed=0
+      for ok in "${SCOPED_OK_PATHS[@]}"; do
+        if [ "$path" = "$ok" ]; then allowed=1; break; fi
+      done
+      if [ "$allowed" -eq 0 ]; then
+        full_reason="${full_reason}  ${path}"$'\n'
+      fi
+    done <<EOF
+$changed
+EOF
+  fi
+  if [ -n "$full_reason" ]; then
+    echo "✗ 门禁范围 ${SCOPE} 被拒绝，以下原因要求全量运行（REPLY_GATE_SCOPE=all）："
+    printf '%s\n' "$full_reason" | sed '/^$/d'
+    exit 3
+  fi
+fi
 ONLY=""
 if [ "$SCOPE" != "all" ]; then
   : "${REPLY_GATE_SCOPE_REASON:?按范围运行门禁必须写明 REPLY_GATE_SCOPE_REASON}"
