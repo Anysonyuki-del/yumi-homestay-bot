@@ -118,13 +118,16 @@ def test_gate_tests_the_tagged_code_not_the_working_tree() -> None:
 
 
 def _run_gate_in_temp_repo(
-    tmp_path: Path, scope: str, changed: str, *, tag_baseline: bool = True,
+    tmp_path: Path, scope: str, changed: str | tuple[str, ...], *,
+    tag_baseline: bool = True, change_dependency: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """在独立 Git 仓库里改动 changed 后运行门禁；ssh/scp 是替身，并记录是否被调用。
+    """在独立 Git 仓库里改动 changed（一个或多个路径）后运行门禁；ssh/scp 是替身并记录调用。
 
     返回运行结果和替身调用记录文件路径（文件不存在表示没走到 ssh/scp）。
-    tag_baseline=False 时不打基线标签，模拟找不到上一个版本标签。
+    tag_baseline=False 时不打基线标签，模拟找不到上一个版本标签；
+    change_dependency=True 时候选版本同时改 pyproject.toml 的依赖行（非 version 行）。
     """
+    paths = (changed,) if isinstance(changed, str) else changed
     repo = tmp_path / "repo"
     repo.mkdir()
     fake_bin = tmp_path / "bin"
@@ -153,10 +156,11 @@ def _run_gate_in_temp_repo(
         subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
 
     git("init", "-q")
-    source = repo / changed
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text("candidate = 1\n")
-    (repo / "pyproject.toml").write_text('[project]\nversion = "0.1.0"\n')
+    for path in paths:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("candidate = 1\n")
+    deps = 'dependencies = ["httpx==0.27.0"]\n'
+    (repo / "pyproject.toml").write_text(f'[project]\nversion = "0.1.0"\n{deps}')
     fixtures = repo / "tests/fixtures"
     fixtures.mkdir(parents=True, exist_ok=True)
     # 场景资料给空列表，tourism 范围才能解析出（空的）场景集合继续往下走。
@@ -166,8 +170,11 @@ def _run_gate_in_temp_repo(
     git("commit", "-qm", "baseline")
     if tag_baseline:
         git("tag", "v0.1.0")
-    source.write_text("candidate = 2\n")
-    (repo / "pyproject.toml").write_text('[project]\nversion = "0.1.1"\n')
+    for path in paths:
+        (repo / path).write_text("candidate = 2\n")
+    if change_dependency:
+        deps = 'dependencies = ["httpx==0.28.0"]\n'
+    (repo / "pyproject.toml").write_text(f'[project]\nversion = "0.1.1"\n{deps}')
     git("add", ".")
     git("commit", "-qm", "candidate")
     git("tag", "v0.1.1")
@@ -240,3 +247,25 @@ def test_gate_allows_tourism_scope_for_tourism_only_change(tmp_path: Path) -> No
     assert "要求全量运行" not in result.stdout, result.stdout + result.stderr
     assert "门禁范围：tourism" in result.stdout
     assert calls.exists()
+
+
+def test_gate_refuses_tourism_scope_when_tourism_and_shared_code_changed(
+    tmp_path: Path,
+) -> None:
+    """旅游模块和公共回复代码一起改时，tourism 范围仍被拒绝：放行要求全部改动都在名单里。"""
+    result, calls = _run_gate_in_temp_repo(
+        tmp_path, "tourism", (_TOURISM, "src/homestay_bot/services/complaint_service.py"),
+    )
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "要求全量运行" in result.stdout
+    assert "complaint_service.py" in result.stdout
+    assert not calls.exists(), "被拒绝的范围不应走到 ssh/scp"
+
+
+def test_gate_refuses_tourism_scope_when_only_dependencies_changed(tmp_path: Path) -> None:
+    """只改 pyproject.toml 依赖行（非 version 行）也影响全部场景，tourism 范围被拒绝。"""
+    result, calls = _run_gate_in_temp_repo(tmp_path, "tourism", (), change_dependency=True)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "要求全量运行" in result.stdout
+    assert "pyproject.toml" in result.stdout
+    assert not calls.exists()
