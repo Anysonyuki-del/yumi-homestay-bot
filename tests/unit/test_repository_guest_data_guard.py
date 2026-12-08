@@ -66,6 +66,19 @@ def test_database_log_backup_and_export_files_are_ignored() -> None:
         assert pattern in ignored, pattern
 
 
+def test_private_project_summary_stays_ignored_and_untracked() -> None:
+    """本机私有项目总结不得进入公开仓库：必须留在 .gitignore 里且从未被跟踪。
+
+    只看忽略规则和 git 索引，不读取该文件内容。
+    """
+    name = "YuMi民宿AI项目总结.txt"
+    ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert name in ignored
+
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", name], cwd=ROOT)
+    assert tracked == b""
+
+
 def test_hex_hashes_are_not_mistaken_for_phone_numbers() -> None:
     """提交哈希中的数字段不算号码；中文里夹着的真实形态号码仍能扫出。"""
     assert not _MOBILE.search("发布提交 96ba14285116300e051daff99176423d0af424f5")

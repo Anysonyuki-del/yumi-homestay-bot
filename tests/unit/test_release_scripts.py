@@ -117,20 +117,28 @@ def test_gate_tests_the_tagged_code_not_the_working_tree() -> None:
     assert 'git show "$TAG:tests/fixtures/guest_reply_regression_baseline.json"' in text
 
 
-@pytest.mark.parametrize("scope,expected_returncode", [("skip", 0), ("all", 2)])
-def test_gate_handles_utf8_startup_and_missing_result(
-    tmp_path: Path, scope: str, expected_returncode: int,
-) -> None:
-    """用独立 Git 和命令替身验证 UTF-8 启动，缺结果仍拒绝发布。"""
+def _run_gate_in_temp_repo(
+    tmp_path: Path, scope: str, changed: str | tuple[str, ...], *,
+    tag_baseline: bool = True, change_dependency: bool = False,
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """在独立 Git 仓库里改动 changed（一个或多个路径）后运行门禁；ssh/scp 是替身并记录调用。
+
+    返回运行结果和替身调用记录文件路径（文件不存在表示没走到 ssh/scp）。
+    tag_baseline=False 时不打基线标签，模拟找不到上一个版本标签；
+    change_dependency=True 时候选版本同时改 pyproject.toml 的依赖行（非 version 行）。
+    """
+    paths = (changed,) if isinstance(changed, str) else changed
     repo = tmp_path / "repo"
     repo.mkdir()
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
-    # 替身不执行远端命令；cat 结果必失败，使 all 走正式的失败出口。
+    calls = tmp_path / "remote-calls.log"
+    # 替身不执行远端命令，只记下被调用过；cat 结果必失败，使 all 走正式的失败出口。
     (fake_bin / "ssh").write_text(
-        '#!/bin/sh\ncase "$*" in *"cat"*"result.json"*) exit 17;; *) exit 0;; esac\n',
+        f'#!/bin/sh\necho ssh >> "{calls}"\n'
+        'case "$*" in *"cat"*"result.json"*) exit 17;; *) exit 0;; esac\n',
     )
-    (fake_bin / "scp").write_text("#!/bin/sh\nexit 0\n")
+    (fake_bin / "scp").write_text(f'#!/bin/sh\necho scp >> "{calls}"\nexit 0\n')
     for command in ("ssh", "scp"):
         (fake_bin / command).chmod(0o755)
     env = dict(
@@ -148,19 +156,25 @@ def test_gate_handles_utf8_startup_and_missing_result(
         subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
 
     git("init", "-q")
-    source = repo / "src/homestay_bot/tools/reply_regression.py"
-    source.parent.mkdir(parents=True)
-    source.write_text("candidate = 1\n")
-    (repo / "pyproject.toml").write_text('[project]\nversion = "0.1.0"\n')
+    for path in paths:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("candidate = 1\n")
+    deps = 'dependencies = ["httpx==0.27.0"]\n'
+    (repo / "pyproject.toml").write_text(f'[project]\nversion = "0.1.0"\n{deps}')
     fixtures = repo / "tests/fixtures"
-    fixtures.mkdir(parents=True)
-    for name in ("guest_reply_scenarios.json", "guest_reply_regression_baseline.json"):
-        (fixtures / name).write_text("{}\n")
+    fixtures.mkdir(parents=True, exist_ok=True)
+    # 场景资料给空列表，tourism 范围才能解析出（空的）场景集合继续往下走。
+    (fixtures / "guest_reply_scenarios.json").write_text('{"scenarios": []}\n')
+    (fixtures / "guest_reply_regression_baseline.json").write_text("{}\n")
     git("add", ".")
     git("commit", "-qm", "baseline")
-    git("tag", "v0.1.0")
-    source.write_text("candidate = 2\n")
-    (repo / "pyproject.toml").write_text('[project]\nversion = "0.1.1"\n')
+    if tag_baseline:
+        git("tag", "v0.1.0")
+    for path in paths:
+        (repo / path).write_text("candidate = 2\n")
+    if change_dependency:
+        deps = 'dependencies = ["httpx==0.28.0"]\n'
+    (repo / "pyproject.toml").write_text(f'[project]\nversion = "0.1.1"\n{deps}')
     git("add", ".")
     git("commit", "-qm", "candidate")
     git("tag", "v0.1.1")
@@ -168,9 +182,90 @@ def test_gate_handles_utf8_startup_and_missing_result(
         ["/bin/bash", str(GATE), "v0.1.1"], cwd=repo, env=env,
         capture_output=True, text=True, errors="replace", timeout=30,
     )
+    return result, calls
+
+
+_TOURISM = "src/homestay_bot/integrations/tourism.py"
+
+
+@pytest.mark.parametrize("scope,expected_returncode", [("skip", 0), ("all", 2)])
+def test_gate_handles_utf8_startup_and_missing_result(
+    tmp_path: Path, scope: str, expected_returncode: int,
+) -> None:
+    """用独立 Git 和命令替身验证 UTF-8 启动，缺结果仍拒绝发布。
+
+    改的是旅游模块，skip 才不会被全量规则拒绝。
+    """
+    result, _ = _run_gate_in_temp_repo(tmp_path, scope, _TOURISM)
     assert result.returncode == expected_returncode, result.stdout + result.stderr
     if scope == "skip":
         assert "REPLY_GATE_SKIPPED_BY_JUDGMENT：本地隔离验证" in result.stdout
     else:
         assert "取不到回归结果" in result.stdout
         assert "REPLY_GATE_PASSED" not in result.stdout
+
+
+def _listed(name: str) -> set[str]:
+    """读取门禁脚本里某个 bash 数组的条目。"""
+    block = re.search(rf"\n{name}=\((.*?)\n\)", _text(), re.S)
+    assert block is not None, name
+    return {line.strip() for line in block.group(1).splitlines() if line.strip()}
+
+
+def test_scoped_ok_paths_are_a_subset_of_reply_paths() -> None:
+    """可按范围跑的名单只能放宽回复链路里的文件，不能引入清单外路径。"""
+    scoped = _listed("SCOPED_OK_PATHS")
+    assert scoped
+    assert scoped <= _listed("REPLY_PATHS")
+
+
+@pytest.mark.parametrize("scope", ["tourism", "skip", "C01,C02"])
+def test_gate_refuses_narrow_scope_when_shared_reply_code_changed(
+    tmp_path: Path, scope: str,
+) -> None:
+    """改到公共回复代码时，任何非 all 范围都在 ssh/scp 之前被拒绝。"""
+    result, calls = _run_gate_in_temp_repo(
+        tmp_path, scope, "src/homestay_bot/services/answer_policy.py",
+    )
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "要求全量运行" in result.stdout
+    assert "answer_policy.py" in result.stdout
+    assert not calls.exists(), "被拒绝的范围不应走到 ssh/scp"
+
+
+def test_gate_refuses_narrow_scope_without_previous_tag(tmp_path: Path) -> None:
+    """找不到上一个版本标签时无法确认改动范围，非 all 范围同样被拒绝。"""
+    result, calls = _run_gate_in_temp_repo(tmp_path, "skip", _TOURISM, tag_baseline=False)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "找不到上一个版本标签" in result.stdout
+    assert not calls.exists()
+
+
+def test_gate_allows_tourism_scope_for_tourism_only_change(tmp_path: Path) -> None:
+    """只改旅游模块时 tourism 范围不被全量规则拒绝（之后因替身缺结果而失败）。"""
+    result, calls = _run_gate_in_temp_repo(tmp_path, "tourism", _TOURISM)
+    assert "要求全量运行" not in result.stdout, result.stdout + result.stderr
+    assert "门禁范围：tourism" in result.stdout
+    assert calls.exists()
+
+
+def test_gate_refuses_tourism_scope_when_tourism_and_shared_code_changed(
+    tmp_path: Path,
+) -> None:
+    """旅游模块和公共回复代码一起改时，tourism 范围仍被拒绝：放行要求全部改动都在名单里。"""
+    result, calls = _run_gate_in_temp_repo(
+        tmp_path, "tourism", (_TOURISM, "src/homestay_bot/services/complaint_service.py"),
+    )
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "要求全量运行" in result.stdout
+    assert "complaint_service.py" in result.stdout
+    assert not calls.exists(), "被拒绝的范围不应走到 ssh/scp"
+
+
+def test_gate_refuses_tourism_scope_when_only_dependencies_changed(tmp_path: Path) -> None:
+    """只改 pyproject.toml 依赖行（非 version 行）也影响全部场景，tourism 范围被拒绝。"""
+    result, calls = _run_gate_in_temp_repo(tmp_path, "tourism", (), change_dependency=True)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "要求全量运行" in result.stdout
+    assert "pyproject.toml" in result.stdout
+    assert not calls.exists()

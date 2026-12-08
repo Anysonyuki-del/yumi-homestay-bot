@@ -16,6 +16,18 @@ def test_declared_release_version_is_valid_semantic_version() -> None:
     assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", declared_version)
 
 
+def test_declared_version_has_changelog_entry() -> None:
+    """发版必须同步正式更新日志：版本源里的版本要在 CHANGELOG.md 有对应标题。
+
+    只核对 CHANGELOG；docs/releases/<版本>.md 部署后才补记，不在这里强制。
+    """
+    project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text())
+    declared_version = project["project"]["version"]
+    changelog = (PROJECT_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+
+    assert f"\n## [{declared_version}] - " in changelog
+
+
 def test_default_sqlite_driver_is_a_runtime_dependency() -> None:
     """默认 SQLite 部署必须在不安装开发依赖时也能启动。"""
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text())
