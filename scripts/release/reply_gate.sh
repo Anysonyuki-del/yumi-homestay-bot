@@ -80,12 +80,23 @@ SCOPED_OK_PATHS=(
   src/homestay_bot/integrations/tourism.py
 )
 
+# 取某个标签的 pyproject.toml，去掉 [project] 表里的 version 键（每次发版都改，不算依赖改动）。
+# 只按表头判断：[project.optional-dependencies] 等其他表里同名的 version 键照常保留。
+# 不用 tomllib：本机系统 Python 是 3.9，没有 tomllib，也不能假定装了 tomli；
+# [project] 的 version 是单行字符串，按表逐行过滤就足够。整段读完再比较，不用 grep -q
+# 之类提前关管道的写法（pipefail 下上游会因 SIGPIPE 让判断整体为假）。
+pyproject_without_version() {
+  { git show "$1:pyproject.toml" 2>/dev/null || true; } | awk '
+    /^[ \t]*\[/ { table = $0; sub(/#.*/, "", table); gsub(/[ \t]/, "", table) }
+    !(table == "[project]" && /^[ \t]*version[ \t]*=/)'
+}
+
 PREV="${REPLY_GATE_PREVIOUS_TAG:-$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)}"
 if [ -n "$PREV" ]; then
-  changed="$(git diff --name-only "$PREV" "$TAG" -- "${REPLY_PATHS[@]}")"
-  # pyproject.toml 每次发版都改版本号，只把依赖相关的改动算进来。
-  if git diff -U0 "$PREV" "$TAG" -- pyproject.toml | grep -E '^[+-][^+-]' \
-      | grep -vqE '^[+-]version = '; then
+  # --no-renames：重命名默认只列新路径，把公共模块改名成旅游模块会被当成只改旅游模块；
+  # 关掉重命名识别后旧路径按删除列出，源路径同样计入改动。
+  changed="$(git diff --no-renames --name-only "$PREV" "$TAG" -- "${REPLY_PATHS[@]}")"
+  if [ "$(pyproject_without_version "$PREV")" != "$(pyproject_without_version "$TAG")" ]; then
     changed="${changed}"$'\n'"pyproject.toml"
   fi
   if [ -z "$(printf '%s' "$changed" | tr -d '[:space:]')" ]; then
