@@ -105,7 +105,6 @@ def test_gate_covers_every_module_that_shapes_replies() -> None:
         assert fixture in listed
     # 后台页面、仓储和应用装配不触发门禁。
     assert "src/homestay_bot/application.py" not in listed
-    assert "pyproject.toml" in _text() and "version = " in _text()
 
 
 def test_gate_tests_the_tagged_code_not_the_working_tree() -> None:
@@ -120,12 +119,15 @@ def test_gate_tests_the_tagged_code_not_the_working_tree() -> None:
 def _run_gate_in_temp_repo(
     tmp_path: Path, scope: str, changed: str | tuple[str, ...], *,
     tag_baseline: bool = True, change_dependency: bool = False,
+    rename: tuple[str, str] | None = None, pyproject_extra: tuple[str, str] = ("", ""),
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """在独立 Git 仓库里改动 changed（一个或多个路径）后运行门禁；ssh/scp 是替身并记录调用。
 
     返回运行结果和替身调用记录文件路径（文件不存在表示没走到 ssh/scp）。
     tag_baseline=False 时不打基线标签，模拟找不到上一个版本标签；
-    change_dependency=True 时候选版本同时改 pyproject.toml 的依赖行（非 version 行）。
+    change_dependency=True 时候选版本同时改 pyproject.toml 的依赖行（非 version 行）；
+    rename=(旧路径, 新路径) 时基线放旧路径、候选原样重命名为新路径（内容不变）；
+    pyproject_extra=(基线追加, 候选追加) 追加到两个版本的 pyproject.toml 末尾。
     """
     paths = (changed,) if isinstance(changed, str) else changed
     repo = tmp_path / "repo"
@@ -156,11 +158,13 @@ def _run_gate_in_temp_repo(
         subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
 
     git("init", "-q")
-    for path in paths:
+    for path in paths + ((rename[0],) if rename else ()):
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text("candidate = 1\n")
     deps = 'dependencies = ["httpx==0.27.0"]\n'
-    (repo / "pyproject.toml").write_text(f'[project]\nversion = "0.1.0"\n{deps}')
+    (repo / "pyproject.toml").write_text(
+        f'[project]\nversion = "0.1.0"\n{deps}{pyproject_extra[0]}',
+    )
     fixtures = repo / "tests/fixtures"
     fixtures.mkdir(parents=True, exist_ok=True)
     # 场景资料给空列表，tourism 范围才能解析出（空的）场景集合继续往下走。
@@ -172,9 +176,14 @@ def _run_gate_in_temp_repo(
         git("tag", "v0.1.0")
     for path in paths:
         (repo / path).write_text("candidate = 2\n")
+    if rename:
+        (repo / rename[1]).parent.mkdir(parents=True, exist_ok=True)
+        git("mv", rename[0], rename[1])
     if change_dependency:
         deps = 'dependencies = ["httpx==0.28.0"]\n'
-    (repo / "pyproject.toml").write_text(f'[project]\nversion = "0.1.1"\n{deps}')
+    (repo / "pyproject.toml").write_text(
+        f'[project]\nversion = "0.1.1"\n{deps}{pyproject_extra[1]}',
+    )
     git("add", ".")
     git("commit", "-qm", "candidate")
     git("tag", "v0.1.1")
@@ -266,6 +275,60 @@ def test_gate_refuses_tourism_scope_when_only_dependencies_changed(tmp_path: Pat
     """只改 pyproject.toml 依赖行（非 version 行）也影响全部场景，tourism 范围被拒绝。"""
     result, calls = _run_gate_in_temp_repo(tmp_path, "tourism", (), change_dependency=True)
     assert result.returncode != 0, result.stdout + result.stderr
+    assert "要求全量运行" in result.stdout
+    assert "pyproject.toml" in result.stdout
+    assert not calls.exists()
+
+
+def test_gate_skips_when_only_project_version_changed(tmp_path: Path) -> None:
+    """只改 [project] 的版本号不算回复链路改动，门禁直接跳过且不连服务器。"""
+    result, calls = _run_gate_in_temp_repo(tmp_path, "all", ())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "REPLY_GATE_SKIPPED：" in result.stdout
+    assert not calls.exists()
+
+
+def test_gate_counts_rename_source_path(tmp_path: Path) -> None:
+    """把公共回复模块重命名成旅游模块时，源路径也算改动，skip 不能借重命名放行。
+
+    git diff 默认识别重命名，只列新路径（旅游模块在放行名单里），曾因此返回 0。
+    """
+    result, calls = _run_gate_in_temp_repo(
+        tmp_path, "skip", (), rename=("src/homestay_bot/services/answer_policy.py", _TOURISM),
+    )
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "要求全量运行" in result.stdout
+    assert "answer_policy.py" in result.stdout
+    assert not calls.exists()
+
+
+def test_gate_counts_large_dependency_diff(tmp_path: Path) -> None:
+    """依赖差分超过管道缓冲区时仍算改了依赖，skip 被拒绝。
+
+    旧写法 grep -q 命中即关管道，上游收到 SIGPIPE，pipefail 让整个判断为假，
+    较大的依赖改动被当成没改。差分约 200KB，远超 64KB 管道缓冲。
+    """
+    lines = "".join(f'    "fixture-package-{i:05d}=={{v}}",\n' for i in range(4000))
+    before = "[project.optional-dependencies]\nbulk = [\n" + lines.format(v="1.0") + "]\n"
+    after = "[project.optional-dependencies]\nbulk = [\n" + lines.format(v="2.0") + "]\n"
+    result, calls = _run_gate_in_temp_repo(
+        tmp_path, "skip", _TOURISM, pyproject_extra=(before, after),
+    )
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "pyproject.toml" in result.stdout
+    assert not calls.exists()
+
+
+def test_gate_counts_optional_dependency_group_named_version(tmp_path: Path) -> None:
+    """可选依赖组恰好叫 version 时，它的改动仍算依赖改动；只忽略 [project] 的 version 键。"""
+    result, calls = _run_gate_in_temp_repo(
+        tmp_path, "tourism", (),
+        pyproject_extra=(
+            '[project.optional-dependencies]\nversion = ["packaging==23.0"]\n',
+            '[project.optional-dependencies]\nversion = ["packaging==24.0"]\n',
+        ),
+    )
+    assert result.returncode == 3, result.stdout + result.stderr
     assert "要求全量运行" in result.stdout
     assert "pyproject.toml" in result.stdout
     assert not calls.exists()
