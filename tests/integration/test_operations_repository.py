@@ -1787,3 +1787,76 @@ async def test_bulk_eligibility_matches_real_execution(
                 assert task.status is status
                 assert (task.archived_at is not None) is archived
     await engine.dispose()
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_turnover_restored_after_order_returns(sqlite_factory, cancel) -> None:
+    """取消恢复、改期往返均只重开无执行痕迹的原任务，重复同步不能重复恢复。"""
+    from homestay_bot.domain.stay_status import StayIdentityConflict
+
+    async with sqlite_factory() as session:
+        ops = SQLAlchemyOperationsRepository(session)
+        original = Reservation(
+            reservation_code="roundtrip", stay_code="one", property_id=101,
+            check_in_date=date(2026, 8, 1), check_out_date=date(2026, 8, 2),
+            status="confirmed", created_at="2026-07-31T00:00:00Z",
+        )
+        order = await ops.upsert_reservation(original)
+        key = dict(property_id=101, service_date=original.check_out_date, order_id=order.id)
+        task = await ops.create_turnover(**key)
+        change = {"status": "cancelled"} if cancel else {"check_out_date": date(2026, 8, 3)}
+        await ops.upsert_reservation(original.model_copy(update=change))
+        await TaskLifecycleService(ops).sweep(order_id=order.id, limit=100)
+        assert task.status is BusinessTaskStatus.EXPIRED
+        await ops.upsert_reservation(original)
+        for _ in range(2):
+            restored = await ops.create_turnover(**key)
+            assert restored.id == task.id
+            assert restored.status is BusinessTaskStatus.PENDING_ASSIGNMENT
+            assert restored.closed_at is None and restored.closure_reason_code is None
+        assert await session.scalar(select(func.count(AuditLog.id)).where(
+            AuditLog.action == "business_task_reactivated"
+        )) == 1
+        with pytest.raises(StayIdentityConflict):
+            await ops.upsert_reservation(original.model_copy(update={"stay_code": "other"}))
+        assert order.stay_code == "one"
+        task.status = BusinessTaskStatus.CANCELLED
+        task.closure_source = TaskClosureSource.EMPLOYEE
+        await session.flush()
+        assert (await ops.create_turnover(**key)).status is BusinessTaskStatus.CANCELLED
+
+
+@pytest.mark.parametrize("new_first", [True, False])
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_turnover_replacement_is_order_independent(sqlite_factory, new_first, cancel):
+    """旧单取消或移到另一天后，首轮对账就应把原日周转交给新单。"""
+    from unittest.mock import AsyncMock
+
+    from homestay_bot.services.hostex_sync import HostexReservationPort, HostexSyncService
+
+    async with sqlite_factory() as session:
+        ops = SQLAlchemyOperationsRepository(session)
+        api = AsyncMock(spec=HostexReservationPort)
+        sync = HostexSyncService(api, ops, task_lifecycle=TaskLifecycleService(ops))
+        old = Reservation(
+            reservation_code="old", stay_code="A", property_id=101,
+            check_in_date=date(2026, 8, 1), check_out_date=date(2026, 8, 2),
+            status="confirmed", created_at="2026-07-31T00:00:00Z",
+        )
+        api.list_reservations.return_value = [old]
+        await sync.reconcile(date(2026, 8, 1), date(2026, 8, 5))
+        await session.commit()
+        new = old.model_copy(update={"reservation_code": "new", "stay_code": "B"})
+        change = {"status": "cancelled"} if cancel else {
+            "check_in_date": date(2026, 8, 2), "check_out_date": date(2026, 8, 3),
+        }
+        moved = old.model_copy(update=change)
+        api.list_reservations.return_value = [new, moved] if new_first else [moved, new]
+        assert await sync.reconcile(date(2026, 8, 1), date(2026, 8, 5)) == 2
+        await session.commit()
+        tasks = (await session.execute(
+            select(BusinessTask.status, StayOrder.hostex_reservation_code)
+            .join(StayOrder, StayOrder.id == BusinessTask.order_id)
+            .where(BusinessTask.service_date == old.check_out_date)
+        )).all()
+        assert tasks == [(BusinessTaskStatus.PENDING_ASSIGNMENT, "new")]

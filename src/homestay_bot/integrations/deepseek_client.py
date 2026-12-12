@@ -811,8 +811,10 @@ class HostexReadOnlyClient(Protocol):
         self,
         start_date: str,
         end_date: str,
+        *,
+        properties: Sequence[Any],
     ) -> list[Any]:
-        """返回渠道日历参考价。"""
+        """按本轮已读取的物理房源返回渠道日历参考价。"""
 
 
 def _record_stage(
@@ -902,15 +904,21 @@ class HostexReadOnlyToolExecutor:
         )
         stay_dates = _stay_nights(check_in_date, check_out_date)
         normalized: list[dict[str, Any]] = []
+        # 只信本轮请求的房间；重复房间行或重复日期不能靠返回顺序确认可订。
+        rooms: dict[int, list[Any]] = {}
         for item in result:
-            payload = item.model_dump(mode="json")
-            days_by_date = {
-                date.fromisoformat(str(day["date"])): day for day in payload.get("days", [])
-            }
+            if item.property_id in property_titles:
+                rooms.setdefault(item.property_id, []).append(item)
+        for property_id, rows in rooms.items():
+            payload = rows[0].model_dump(mode="json") if len(rows) == 1 else {}
+            days_by_date: dict[date, Any] = {}
+            for day in payload.get("days", []):
+                night = date.fromisoformat(str(day["date"]))
+                days_by_date[night] = day if night not in days_by_date else None
             # 酒店住宿晚采用 [入住日, 退房日)，退房日库存不属于本次住宿。
-            stay_days = [days_by_date[item] for item in stay_dates if item in days_by_date]
+            stay_days = [days_by_date.get(night) for night in stay_dates]
             # 仅有完整住宿夜库存才可确认可订；缺失不是不可订。
-            states = [days_by_date.get(item, {}).get("available") for item in stay_dates]
+            states = [day.get("available") if day else None for day in stay_days]
             stay_available = (
                 False
                 if False in states
@@ -920,12 +928,12 @@ class HostexReadOnlyToolExecutor:
             )
             normalized.append(
                 {
-                    "property_id": item.property_id,
-                    "property_title": property_titles.get(item.property_id),
+                    "property_id": property_id,
+                    "property_title": property_titles[property_id],
                     "check_in_date": check_in_date.isoformat(),
                     "check_out_date": check_out_date.isoformat(),
                     "stay_available": stay_available,
-                    "days": stay_days,
+                    "days": [day for day in stay_days if day is not None],
                 }
             )
         return normalized
@@ -964,6 +972,7 @@ class HostexReadOnlyToolExecutor:
         for row in await self._hostex.list_reference_prices(
             check_in_date.isoformat(),
             check_out_date.isoformat(),
+            properties=properties,
         ):
             key = (row.channel_type, row.listing_id)
             owner = owners.get(key)
@@ -982,7 +991,8 @@ class HostexReadOnlyToolExecutor:
                 "property_title": item.title,
                 "check_in_date": check_in_date.isoformat(),
                 "check_out_date": check_out_date.isoformat(),
-                "stay_available": available.get(item.id, False),
+                # 整间房未返回主日历时仍为未知，渠道有价不能证明满房或可订。
+                "stay_available": available.get(item.id),
                 "nightly_reference_prices": [
                     {"date": night.isoformat(), "price": price}
                     for night, price in sorted(nightly[item.id].items())
@@ -2461,6 +2471,7 @@ class DeepSeekGuestAssistant:
         knowledge: list[Any],
         layout: dict[int, _ItemLayout],
         *,
+        retriever: KnowledgeService,
         language: Language,
         question_text: str = "",
     ) -> tuple[list[Any], _Candidates]:
@@ -2501,7 +2512,7 @@ class DeepSeekGuestAssistant:
                 target_date, target_end_date = entry.item_dates
                 found = self._scope_knowledge(
                     item.question,
-                    await self._knowledge.retrieve(
+                    await retriever.retrieve(
                         language,
                         item.question,
                         limit=_PLAN_ITEM_KNOWLEDGE_LIMIT,
@@ -2549,12 +2560,12 @@ class DeepSeekGuestAssistant:
                     "exclude_text": question_text or None,
                 }
                 # 优先用带预算统计的检索：单次检索因字符预算整条跳过的资料要记下来。
-                detailed = getattr(self._knowledge, "retrieve_detailed", None)
+                detailed = getattr(retriever, "retrieve_detailed", None)
                 if detailed is not None:
                     retrieval = await detailed(language, unit.question, **options)
                     raw, limited = retrieval.snippets, retrieval.budget_skipped > 0
                 else:
-                    raw, limited = await self._knowledge.retrieve(
+                    raw, limited = await retriever.retrieve(
                         language, unit.question, **options
                     ), False
                 found = self._scope_knowledge(unit.question, raw)
@@ -4463,9 +4474,13 @@ class DeepSeekGuestAssistant:
                     ctx.local_today, room_identities,
                 ) if ctx.plan_ok is not None else {}
             )
+            # 助手可被并发复用，整句、计划项和静态单元只在当前调用内共享基础数据。
+            # 仅实现 retrieve 的轻量检索器沿用原调用契约。
+            for_turn = getattr(self._knowledge, "for_turn", None)
+            retriever = for_turn() if for_turn is not None else self._knowledge
             knowledge = self._scope_knowledge(
                 ctx.knowledge_question,
-                await self._knowledge.retrieve(
+                await retriever.retrieve(
                     language,
                     ctx.knowledge_question,
                     property_id=ctx.property_id,
@@ -4477,6 +4492,7 @@ class DeepSeekGuestAssistant:
             knowledge, item_knowledge = await self._merge_item_knowledge(
                 knowledge,
                 fact_layout,
+                retriever=retriever,
                 language=language,
                 question_text=ctx.question_text,
             )

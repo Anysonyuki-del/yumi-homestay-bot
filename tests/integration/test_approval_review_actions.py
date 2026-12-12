@@ -223,6 +223,27 @@ async def test_reopen_refused_when_the_lookup_fails_or_is_truncated(world) -> No
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("duplicate", [False, True])
+async def test_reopen_keeps_review_when_reservations_are_missing(world, duplicate) -> None:
+    """缺少数组或同一住宿重复凑足总数，都不能回退审批或产生回退审计。"""
+    import httpx
+
+    from homestay_bot.integrations.hostex_client import HostexClient
+
+    other = _reservation("OTHER", name="另一位", phone="12345678901").model_dump(mode="json")
+    data = {"total": 2, "reservations": [other, other]} if duplicate else {"total": 1}
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        200, json={"error_code": 0, "data": data}
+    ))
+    async with HostexClient("secret", transport=transport) as hostex:
+        with pytest.raises(ApprovalActionRefused):
+            await _run(world, lambda s: s.reopen_after_review(1, 1), hostex)
+    approvals, audits = await _run(world, lambda s: _noop())
+    assert approvals[1].status is ApprovalStatus.NEEDS_REVIEW
+    assert audits == []
+
+
+@pytest.mark.asyncio
 async def test_reopen_refused_when_guest_data_was_purged(world) -> None:
     """客人资料已清理时无法反查，不回退。"""
     factory, _ = world
@@ -336,7 +357,8 @@ class BookingHostex:
     async def list_properties(self):
         return []
 
-    async def list_reference_prices(self, start, end):
+    async def list_reference_prices(self, start, end, *, properties):
+        """沿用审批详情本轮传入的空房源目录。"""
         return []
 
     async def list_income_methods(self):

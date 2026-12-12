@@ -2305,6 +2305,7 @@ class SessionAdminOperationsService:
         *,
         horizon_days: int = 3,
         source_synced_at: datetime | None = None,
+        include_attention: bool = True,
     ) -> OperationsSnapshot:
         """在短会话中构造待关注事项与房态快照。"""
         async with self._factory() as session:
@@ -2312,6 +2313,7 @@ class SessionAdminOperationsService:
                 now,
                 horizon_days=horizon_days,
                 source_synced_at=source_synced_at,
+                include_attention=include_attention,
             )
 
 
@@ -3661,11 +3663,8 @@ def _record_committed_job_heartbeat(
     if job.job_type != "hostex_event":
         return
     completed_at = (now_provider or (lambda: datetime.now(UTC)))()
-    # 只有真实 Webhook 事件任务提交才走到这里，因此它是 webhook 通路唯一的证据。
+    # 单笔事件只证明回调链路正常。全店房态、对账与提醒调度的时间由完整轮询更新。
     app.state.hostex_webhook_last_success = completed_at
-    app.state.hostex_sync_last_success = completed_at
-    app.state.hostex_data_last_success = completed_at
-    app.state.lifecycle_scheduler_last_success = completed_at
 
 
 @dataclass(frozen=True, slots=True)
@@ -4287,7 +4286,7 @@ async def _run_hostex_reconcile_loop(
     sync_heartbeat: Callable[[datetime], None] | None = None,
     lifecycle_heartbeat: Callable[[datetime], None] | None = None,
 ) -> None:
-    """定时对账近期订单，补回遗漏的 Webhook。"""
+    """定时补回遗漏订单，只有完整成功的轮次更新全局心跳。"""
     current_date = today_provider or (lambda: datetime.now(UTC).date())
     current_time = heartbeat_now or (lambda: datetime.now(UTC))
     while True:
@@ -4308,7 +4307,7 @@ async def _run_hostex_reconcile_loop(
                         ),
                     )
                     today = current_date()
-                    await service.reconcile(
+                    synced = await service.reconcile(
                         today - timedelta(days=1),
                         today + timedelta(days=15),
                     )
@@ -4328,15 +4327,16 @@ async def _run_hostex_reconcile_loop(
                         ),
                     )
                     today = current_date()
-                    await service.reconcile(
+                    synced = await service.reconcile(
                         today - timedelta(days=1),
                         today + timedelta(days=15),
                     )
                     await session.commit()
+            # 无冲突订单已经提交，但部分同步不证明全店房态是最新的。
             completed_at = current_time()
-            if sync_heartbeat is not None:
+            if synced is not None and sync_heartbeat is not None:
                 sync_heartbeat(completed_at)
-            if lifecycle_heartbeat is not None:
+            if synced is not None and lifecycle_heartbeat is not None:
                 lifecycle_heartbeat(completed_at)
         except asyncio.CancelledError:
             raise
@@ -5374,13 +5374,19 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         async def handle_complaint_review(payload: dict[str, Any]) -> None:
             """生成客诉分析并把后台编辑入口写入事务型发件箱。"""
+            reviews = SQLAlchemyComplaintRepository(session)
+            # 每次人工退回都必须生成一张新的复核卡。老队列没有版本时从记录读取，
+            # 同一轮重试始终复用幂等键，首次分析保持旧键。
+            review = await reviews.get(int(payload["review_id"]))
+            version = review.version if review is not None else 0
             service = ComplaintReviewJobService(
-                reviews=SQLAlchemyComplaintRepository(session),
+                reviews=reviews,
                 analyzer=bundle.complaint_analyzer,
                 messages=SQLAlchemyComplaintMessageContext(SQLAlchemyMessageRepository(session)),
                 notifications=TransactionalOutboxWeCom(
                     session,
                     source_message_id=f"complaint-review:{payload['review_id']}",
+                    delivery_phase=f"analysis-{version}" if version else None,
                 ),
                 employee_userids=list(bundle.duty_userids),
                 agent_id=bundle.agent_id,

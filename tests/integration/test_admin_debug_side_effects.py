@@ -440,7 +440,7 @@ class HostexReadWriteSpy:
             )
         ]
 
-    async def list_reference_prices(self, start_date, end_date):
+    async def list_reference_prices(self, start_date, end_date, *, properties):
         """保留第三项只读接口，本测试不应使用。"""
         self.read_calls.append("list_reference_prices")
         return []

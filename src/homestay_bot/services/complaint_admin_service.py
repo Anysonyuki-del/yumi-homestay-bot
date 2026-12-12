@@ -168,7 +168,8 @@ class ComplaintAdminService:
         if review is not None:
             await self._jobs.enqueue(
                 "complaint_review_generate",
-                {"review_id": review_id},
+                # 同轮重试沿用同一版本，人工退回则产生新的分析和通知。
+                {"review_id": review_id, "version": review.version},
                 dedupe_key=f"complaint-review-retry:{review_id}:{review.version}",
             )
         self._audit(employee_id, "complaint.return", review_id)

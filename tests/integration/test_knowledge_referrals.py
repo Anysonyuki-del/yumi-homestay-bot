@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from homestay_bot.application import (
@@ -561,6 +561,52 @@ async def test_draft_uses_latest_five_non_sensitive_replies(factory) -> None:
     [referral] = await _referrals(factory)
     assert referral.status is KnowledgeReferralStatus.DRAFTED
     assert referral.draft["source_quotes"][0]["text"] == "健身房每天早上七点开门"
+
+
+@pytest.mark.asyncio
+async def test_referral_page_counts_each_source_and_window_in_bulk(factory) -> None:
+    """同会话多转交按各自来源、截秒后的闭区间计数；第 51 条与翻页结果一致。"""
+    conversation_id, _ = await _seed(factory)
+    start = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+    async with factory() as session:
+        for index, (origin, delta, body) in enumerate([
+            (MessageOrigin.SERVICER, timedelta(), "起点"),
+            (MessageOrigin.GUEST, timedelta(), "新来源"),
+            (MessageOrigin.SERVICER, timedelta(hours=48), "终点"),
+            (MessageOrigin.SERVICER, timedelta(hours=48, microseconds=1), "超时"),
+            (MessageOrigin.SERVICER, timedelta(hours=1), ""),
+        ]):
+            session.add(Message(
+                conversation_id=conversation_id, external_message_id=f"m-{index}",
+                origin=origin, message_type="text", content=body, sent_at=start + delta,
+            ))
+        for index in range(51):
+            session.add(KnowledgeReferral(
+                conversation_id=conversation_id, source_message_id=(
+                    "missing" if index == 1 else "m-1" if index == 2 else "g-1"
+                ),
+                unit_id=str(index), plan_item_id=1,
+                created_at=start + timedelta(microseconds=500000, hours=49 if index == 50 else 0),
+            ))
+        await session.commit()
+        service = KnowledgeAdminService(session)
+        statements = []
+        engine = session.get_bind()
+
+        def count_queries(conn, cursor, statement, parameters, context, executemany):
+            """只记录列表读取的查询次数，不记录绑定值。"""
+            statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", count_queries)
+        try:
+            page = await service.list_referrals(limit=51)
+        finally:
+            event.remove(engine, "before_cursor_execute", count_queries)
+        assert [item.reply_count for item in page] == [2, 0, 1] + [2] * 47 + [0]
+        assert len(statements) <= 2
+        [last] = await service.list_referrals(limit=51, offset=50)
+        assert last.referral.id == page[-1].referral.id and last.reply_count == 0
+        assert await service.list_referrals(offset=51) == []
 
 
 @pytest.mark.asyncio

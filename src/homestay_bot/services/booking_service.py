@@ -1,11 +1,13 @@
 import logging
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
 from homestay_bot.domain.enums import ApprovalStatus
 from homestay_bot.domain.models import BookingApproval
 from homestay_bot.domain.schemas import ConfirmBookingCommand
+from homestay_bot.domain.stay_status import normalize_stay_status
 from homestay_bot.integrations.hostex_client import (
     CreateReservationRequest,
     CreateReservationResult,
@@ -175,17 +177,18 @@ class BookingService:
         room_states = await self._hostex.list_availabilities(
             [property_id], approval.check_in_date, approval.check_out_date
         )
-        if len(room_states) != 1:
+        if len(room_states) != 1 or room_states[0].property_id != property_id:
             return False
 
-        expected_dates: set[date] = set()
-        current_date = approval.check_in_date
-        while current_date < approval.check_out_date:
-            expected_dates.add(current_date)
-            current_date += timedelta(days=1)
-
-        available_dates = {day.date for day in room_states[0].days if day.available}
-        return expected_dates <= available_dates
+        # 主日历可能带退房日。只核对住宿晚，缺日、重复或冲突都不能靠可用日期去重放行。
+        nights = (approval.check_out_date - approval.check_in_date).days
+        seen: set[date] = set()
+        for day in room_states[0].days:
+            if approval.check_in_date <= day.date < approval.check_out_date:
+                if day.date in seen or not day.available:
+                    return False
+                seen.add(day.date)
+        return nights > 0 and len(seen) == nights
 
     def _build_create_request(self, approval: BookingApproval) -> CreateReservationRequest:
         """把已审批字段映射成百居易直订请求。"""
@@ -260,7 +263,12 @@ class BookingService:
         matches = [
             item
             for item in candidates
-            if item.check_in_date == approval.check_in_date
+            # 过滤条件不代替返回值核验；撤单、待确认及未知状态均须人工复核。
+            if item.property_id == approval.property_id
+            and normalize_stay_status(item.status) in {"accepted", "confirmed"}
+            and item.reservation_code.strip()
+            and item.stay_code.strip()
+            and item.check_in_date == approval.check_in_date
             and item.check_out_date == approval.check_out_date
             and item.guest_name == sensitive.guest_name
             and item.guest_phone == sensitive.guest_mobile
@@ -358,16 +366,17 @@ class BookingService:
     def _matches_rate_when_reported(
         approval: BookingApproval, reservation: Reservation
     ) -> bool:
-        """百居易返回金额字段时必须与员工确认金额一致。"""
+        """按十进制精确比对百居易与员工确认的金额，禁止截去小数后匹配。"""
         reported_rate = reservation.rates.get(
             "rate_amount", reservation.rates.get("total_amount")
         )
         if reported_rate is None:
             return False
         try:
-            return int(reported_rate) == approval.final_rate_amount
-        except (TypeError, ValueError):
+            amount = Decimal(str(reported_rate))
+        except InvalidOperation:
             return False
+        return amount.is_finite() and amount == approval.final_rate_amount
 
     async def _mark_needs_review(
         self,

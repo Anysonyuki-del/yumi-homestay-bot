@@ -184,3 +184,14 @@ async def test_blank_secret_rejects_blank_header_over_http() -> None:
     # 失败文案不得区分「未配置」和「密钥不对」，否则未认证的调用方
     # 能靠对比响应探出这台部署有没有配回调。
     assert response.json()["detail"] == "百居易 Webhook Secret 无效"
+
+
+@pytest.mark.parametrize("code", [None, "  ", [], True])
+async def test_no_order_job_for_invalid_code(code) -> None:
+    """无有效订单号的请求不应向队列登记查单任务。"""
+    recorder = EventRecorderStub()
+    with pytest.raises(ValueError):
+        await HostexWebhookService("valid", recorder).receive(
+            "valid", {"event": "reservation_updated", "reservation_code": code}
+        )
+    assert not recorder.calls

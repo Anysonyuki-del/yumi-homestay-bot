@@ -31,7 +31,7 @@ import re
 import sys
 import time
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -401,9 +401,13 @@ class FakeHostexClient:
         ]
 
     async def list_reference_prices(
-        self, start_date: date | str, end_date: date | str
+        self,
+        start_date: date | str,
+        end_date: date | str,
+        *,
+        properties: Sequence[Any] | None = None,
     ) -> list[Any]:
-        """渠道参考价：只有渠道编号，没有房间；另含资料里对应不上任何房间的渠道。"""
+        """接收本轮房源；测量旧版基线时执行器可不传，仍保留夹具中无法归属的渠道。"""
         from homestay_bot.integrations.hostex_client import ListingCalendarDay
 
         channel_type = str(self._data.get("channel_type") or "booking_site")

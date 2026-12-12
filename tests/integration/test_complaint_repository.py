@@ -406,7 +406,7 @@ async def test_return_for_analysis_enqueues_new_review_job(repository) -> None:
 
     assert review.status is ComplaintReviewStatus.RETURNED
     assert len(jobs) == 1
-    assert jobs[0].payload == {"review_id": review.id}
+    assert jobs[0].payload == {"review_id": review.id, "version": review.version}
     await session.commit()
 
 
@@ -626,3 +626,19 @@ def test_complaint_csrf_rejects_cross_entity_replay() -> None:
 
     assert response.status_code == 409
     assert service.called is False
+
+
+async def test_expired_analysis_failure_does_not_close_new_round(repository) -> None:
+    """退回后上一轮晚到的失败不可结束新分析。"""
+    reviews, session, conversation_id = repository
+    review = await reviews.create_or_get(
+        conversation_id=conversation_id, source_message_id="rounds",
+        reason="complaint", risk_level="high",
+    )
+    await reviews.mark_analysis_failed(review.id, review.version)
+    await ComplaintAdminService(session, object()).return_for_analysis(
+        review.id, review.version, employee_id=1,
+    )
+    await reviews.mark_analysis_failed(review.id, 0)
+    await session.refresh(review)
+    assert review.status is ComplaintReviewStatus.RETURNED

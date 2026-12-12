@@ -529,9 +529,13 @@ async def test_complaint_delivery_callback_updates_real_result(monkeypatch) -> N
     ]
 
 
-def test_committed_hostex_job_updates_sync_heartbeats() -> None:
-    """只有已提交的百居易事件任务才刷新同步与提醒心跳。"""
-    app = SimpleNamespace(state=SimpleNamespace())
+def test_committed_hostex_job_only_updates_webhook_heartbeat() -> None:
+    """一笔成功回调不能把过期的全店数据或停止的轮询标成最新。"""
+    old = datetime(2026, 7, 30, 8, tzinfo=UTC)
+    app = SimpleNamespace(state=SimpleNamespace(
+        hostex_sync_last_success=old, hostex_data_last_success=old,
+        lifecycle_scheduler_last_success=old,
+    ))
     completed_at = datetime(2026, 7, 31, 8, tzinfo=UTC)
 
     application._record_committed_job_heartbeat(
@@ -540,8 +544,10 @@ def test_committed_hostex_job_updates_sync_heartbeats() -> None:
         now_provider=lambda: completed_at,
     )
 
-    assert app.state.hostex_sync_last_success == completed_at
-    assert app.state.lifecycle_scheduler_last_success == completed_at
+    assert app.state.hostex_webhook_last_success == completed_at
+    assert app.state.hostex_sync_last_success == old
+    assert app.state.hostex_data_last_success == old
+    assert app.state.lifecycle_scheduler_last_success == old
 
 
 @pytest.mark.asyncio

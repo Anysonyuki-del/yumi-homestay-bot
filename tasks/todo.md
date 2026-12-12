@@ -1,3 +1,24 @@
+# 2026-12-12 运营审查修复 Spec 与验收计划（基于 f860425）
+
+范围取自本轮审查的 20 项证据、修复建议与用户「开始修复」。仅做源码与离线验证，不触及线上服务、真实消息或迁移。以下路径相对 src/homestay_bot，编号对应审查单。
+
+- [x] A. 4–6、8、19：services/booking_service.py 的 _is_property_available 与 _reconcile_or_mark_review 核对房号、逐夜唯一性、订单有效性、精确金额。integrations/hostex_client.py 的 list_reservations 异常结构不作空表，list_reference_prices 复用同轮房源。integrations/deepseek_client.py 的 _reference_prices 保留未知。用异常信封、冲突日期、撤单、错房、缺房态验证。
+- [x] B. 2、3、9：services/lifecycle_reminders.py 的 schedule_for_order/deliver 与 repositories/lifecycle_reminders.py 复查状态及武汉日期，耗时准备后重读，结果条件更新。repositories/jobs.py 在普通失败和超时恢复两条路径统一转人工，不重发未知结果。验证跨日、改期、取消与重试耗尽。
+- [x] C. 16–18：routes/knowledge.py 的 _validate_content/list_referrals 统一中文必填、批量读取回复计数，services/knowledge_service.py 及 integrations/deepseek_client.py 的 _load_turn_knowledge 在同轮复用基础数据。验证纯空格、分页、48 小时窗口与多问范围隔离。
+- [x] D. 1、7、13–15、19、20：repositories/operations.py 的 create_turnover 只恢复无执行痕迹且订单变化导致的自动失效任务。services/hostex_sync.py 的 reconcile/handle_event 拒绝错误身份和一单多住宿覆盖，先读外部再写，冲突不迁移、不猜测。application.py 区分心跳，services/admin_operations_service.py 的 _merge_consecutive_stays 排除占位名。routes/admin.py 的 admin_dashboard 只在总览读取关注记录，房间投影跳过重复查询。验证改期往返、多住宿、单笔事件、匿名换客与查询次数。
+- [x] E. 10–12：repositories/complaints.py 与 application.py 处理分析终态、按轮次通知，services/customer_tag_sync.py 及 repositories/customers.py 按客户最新意图同步。验证分析耗尽、退回重做、标签增删与旧重试交错。
+- [x] F. 离线全量 4101 通过，16 跳过（15 真实外部契约、1 本机缺 Compose），1 个 Starlette 弃用提示。临时 PostgreSQL 16 升至 0038 并额外通过 7 个新增场景，Ruff、mypy、差异检查通过。单独复测客诉两轮产生两张复核卡，SQLite 对账期间房源查询台账可写。AOCI 终态 aligned，23 个源码条目已更新、23 个测试文件已复核。
+- 发布前需获授权后运行全量真实模型回复门禁，外部收件和生产行为尚未验收。多住宿暂保留原记录并报告冲突，未迁移表结构。
+
+## 2026-12-12 第五批复审返修 Spec（用户「修」）
+
+复审复现五个组合场景，原 A/B/D 的单路径验收不能覆盖下列情况。沿用原范围，不迁移、不变更提醒时点与状态词表，不做线上写入。
+
+- [x] 02/09：repositories/lifecycle_reminders.py 的 ensure_reminder、mark_platform_accepted 和 services/lifecycle_reminders.py 的 _manual、schedule_for_order。撤销不被迟到结果打开，同日恢复保留受理凭据，结果未知、作业中断清空载荷则转人工，仅安全的旧计划可重新排队。验证取消与发送交错、再次同步和中断恢复。
+- [x] 06：integrations/hostex_client.py 的 list_reservations 按住宿身份核对分页与已声明总数，重复或前页提示遗漏时阻断审批回退。验证真实客户端模拟响应及审批状态。
+- [x] 07/01：services/hostex_sync.py 的 reconcile、handle_event 和 repositories/operations.py 的订单同步路径。冲突保留订单、撤销相关待发提醒，身份明确后再按正常计划调度。整批先复核失效再建周转，验证同房同日换单的两种次序、回调和批次冲突。
+- [x] 修复前定向复现 12 失败、3 对照通过。修复后相关 18 个测试文件 354 通过；临时 PostgreSQL 16 迁移到 0038 后复查 12 个业务场景及 2 个真实锁等待的提交/回滚场景，均通过。Ruff、mypy、差异检查通过。原复现流程复测，无重复请求、无空载荷重排。无真实外调，未提交或发布；原四批审查包与全量数字仅对应返修前快照。
+
 # 资料核实·管理员手填答案（2026-12-02，基于 dcd5f97 / 1.79.3）
 
 依据 `docs/specs/2026-12-02_referral-manual-answer-spec.md` v2（Codex 一审定向修订）。用户 2026-12-02「全按推荐，开始」：D1 英文必填、D2 整理中不能手填、D3 版本 1.80.0、D4 手填不要求勾「已核对」。提交、推送、部署另行授权。

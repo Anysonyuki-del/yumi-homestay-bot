@@ -58,7 +58,7 @@ class _Hostex:
             raise TimeoutError("上游超时")
         return []
 
-    async def list_reference_prices(self, start_date, end_date) -> list[Any]:
+    async def list_reference_prices(self, start_date, end_date, *, properties) -> list[Any]:
         """区间参考价。"""
         self.calls.append("prices")
         if "prices" in self.failing:
@@ -128,6 +128,44 @@ async def test_detail_allows_confirmation_when_all_reference_data_is_present() -
 
 
 @pytest.mark.asyncio
+async def test_guest_and_approval_price_queries_reuse_their_own_catalog() -> None:
+    """按实际客户端统计每轮读取次数；有参考价但缺主日历整行时房态仍未知。"""
+    import httpx
+
+    from homestay_bot.integrations.deepseek_client import HostexReadOnlyToolExecutor
+    from homestay_bot.integrations.hostex_client import HostexClient
+
+    calls: list[str] = []
+    channel = {"channel_type": "booking_site", "listing_id": "L-101"}
+    responses = {
+        "/v3/properties": {"properties": [{"id": 101, "title": "庭院", "channels": [channel]}]},
+        "/v3/availabilities": {"properties": []},
+        "/v3/listings/calendar": {"listings": [{**channel, "calendar": [
+            {"date": "2026-09-10", "price": 300, "inventory": 1},
+        ]}]},
+        "/v3/income_methods": {"income_methods": []},
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """返回本地合成的房源和价目，主日历故意不含该房间。"""
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"error_code": 0, "data": responses[request.url.path]})
+
+    async with HostexClient("secret", transport=httpx.MockTransport(respond)) as hostex:
+        detail = await _service(hostex, _Approval(ApprovalStatus.PENDING)).get_detail(1)
+        assert detail["reference_price_groups"][0]["prices"][0]["price"] == 300
+        assert calls.count("/v3/properties") == 1
+
+        calls.clear()
+        executor = HostexReadOnlyToolExecutor(hostex, local_date_provider=lambda: date(2026, 9, 9))
+        rows = await executor.execute("search_reference_price", {
+            "check_in_date": "2026-09-10", "check_out_date": "2026-09-11",
+        })
+        assert calls.count("/v3/properties") == 1
+        assert rows[0]["stay_available"] is None
+
+
+@pytest.mark.asyncio
 async def test_reference_groups_keep_room_identity_and_unmatched_prices() -> None:
     """同渠道撞号不猜房间，跨渠道同编号仍可区分，空房和未知币种明确展示。"""
     from homestay_bot.integrations.hostex_client import ListingCalendarDay, Property
@@ -143,7 +181,7 @@ async def test_reference_groups_keep_room_identity_and_unmatched_prices() -> Non
                 {"channel_type": "airbnb", "listing_id": "ambiguous"},
             ]), Property(id=3, title="空房")]
 
-        async def list_reference_prices(self, start_date, end_date):
+        async def list_reference_prices(self, start_date, end_date, *, properties):
             """每种身份各一行，包含不能归属的价格。"""
             return [ListingCalendarDay(channel_type=channel, listing_id=listing,
                 date=start_date, price=price, inventory=1) for channel, listing, price in [
@@ -190,7 +228,7 @@ async def test_reference_currency_policy_matches_guest_quote_and_approval_displa
                 {"listing_id": "price", **channel},
             ])]
 
-        async def list_reference_prices(self, start_date, end_date):
+        async def list_reference_prices(self, start_date, end_date, *, properties):
             """只返回合成渠道夜价，不涉及真实上游。"""
             return [ListingCalendarDay(channel_type=channel["channel_type"], listing_id="price",
                 date=start_date, price=399, inventory=1)]

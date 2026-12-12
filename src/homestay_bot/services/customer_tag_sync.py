@@ -7,16 +7,19 @@ class CustomerTagSyncRepository(Protocol):
     async def verified_contact_id(self, customer_id: int) -> str | None:
         """返回已验证企业微信客户联系身份。"""
 
-    async def resolve_wecom_tag_ids(self, tag_ids: list[int]) -> list[str]:
-        """把内部标签主键映射为企业微信标签编号。"""
+    async def current_tag_changes(
+        self, customer_id: int, tag_ids: list[int]
+    ) -> tuple[list[str], list[str]]:
+        """按最新关联拆分本轮需要添加和移除的企业微信标签。"""
 
-    async def mark_sync_completed(self, customer_id: int) -> None:
-        """清除当前客户标签的待同步状态。"""
+    async def mark_sync_completed(self, customer_id: int, tag_ids: list[int]) -> None:
+        """只确认当前作业涉及的标签。"""
 
     async def mark_sync_failed(
         self,
         customer_id: int,
         error_code: str,
+        tag_ids: list[int],
     ) -> None:
         """保留待同步状态并记录安全错误类型。"""
 
@@ -47,19 +50,20 @@ class CustomerTagSyncService:
         self._contact_api = contact_api
 
     async def handle(self, payload: dict[str, Any]) -> None:
-        """解析内部标签差异并幂等同步企业微信。"""
+        """新旧任务均只取涉及的标签范围，实际增删方向以当前本地关联为准。"""
+        tag_ids = sorted({
+            int(item) for key in ("add_tag_ids", "remove_tag_ids")
+            for item in payload.get(key, [])
+        })
         customer_id = int(payload["customer_id"])
         external_userid = await self._repository.verified_contact_id(
             customer_id
         )
         if external_userid is None:
-            await self._repository.mark_sync_completed(customer_id)
+            await self._repository.mark_sync_completed(customer_id, tag_ids)
             return
-        add_tag_ids = await self._repository.resolve_wecom_tag_ids(
-            [int(item) for item in payload.get("add_tag_ids", [])]
-        )
-        remove_tag_ids = await self._repository.resolve_wecom_tag_ids(
-            [int(item) for item in payload.get("remove_tag_ids", [])]
+        add_tag_ids, remove_tag_ids = await self._repository.current_tag_changes(
+            customer_id, tag_ids
         )
         try:
             await self._contact_api.mark_tags(
@@ -67,10 +71,16 @@ class CustomerTagSyncService:
                 add_tag_ids=add_tag_ids,
                 remove_tag_ids=remove_tag_ids,
             )
+            # 外调期间可以再次编辑；方向已变化时交由现有有界重试重新收敛。
+            if await self._repository.current_tag_changes(customer_id, tag_ids) != (
+                add_tag_ids, remove_tag_ids
+            ):
+                raise RuntimeError("同步期间客户标签已变化")
         except Exception as error:
             await self._repository.mark_sync_failed(
                 customer_id,
                 type(error).__name__,
+                tag_ids,
             )
             raise
-        await self._repository.mark_sync_completed(customer_id)
+        await self._repository.mark_sync_completed(customer_id, tag_ids)

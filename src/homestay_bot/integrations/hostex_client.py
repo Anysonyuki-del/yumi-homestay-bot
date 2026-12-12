@@ -6,7 +6,7 @@ from datetime import date
 from typing import Any, Self
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 HOSTEX_BASE_URL = "https://api.myhostex.com/v3"
 HOSTEX_SUCCESS_CODES = {0, 200}
@@ -132,6 +132,13 @@ class Reservation(HostexModel):
     guest_phone: str | None = None
     created_at: str
     rates: dict[str, Any] = Field(default_factory=dict)
+
+
+class _ReservationPage(HostexModel):
+    """订单数组必须显式提供，不能把缺失字段解释为没有订单。"""
+
+    reservations: list[Reservation]
+    total: int | None = Field(default=None, ge=0)
 
 
 class ReservationQuery(HostexModel):
@@ -263,6 +270,10 @@ class HostexClient:
                 response = await self._client.request(method, path, params=params, json=json)
                 response.raise_for_status()
                 envelope: dict[str, Any] = response.json()
+                # 结构损坏与非 JSON 一样没有明确业务结果，避免核验时抛出未处理的类型错误。
+                if not isinstance(envelope, dict):
+                    raise ValueError("百居易响应信封格式异常")
+                error_code = int(str(envelope.get("error_code", -1)))
             except (httpx.HTTPError, ValueError) as error:
                 if attempt + 1 >= max_attempts:
                     # 没拿到有效响应：没有 request_id 也没有业务码，仍然要留下
@@ -272,7 +283,6 @@ class HostexClient:
                 await self._sleeper(float(2**attempt))
                 continue
 
-            error_code = int(envelope.get("error_code", -1))
             request_id = str(envelope.get("request_id", ""))
             if error_code in HOSTEX_SUCCESS_CODES:
                 await self._note(method, path, request_id, error_code, True)
@@ -369,9 +379,12 @@ class HostexClient:
         self,
         start_date: date | str,
         end_date: date | str,
+        *,
+        properties: Sequence[Property] | None = None,
     ) -> list[ListingCalendarDay]:
-        """每间房优先读取直订渠道；该房没有直订时保留其它渠道的参考价。"""
-        properties = await self.list_properties()
+        """按房间优先读直订价；同轮已读取的房源（含空列表）直接用于选渠道。"""
+        if properties is None:
+            properties = await self.list_properties()
         # 优先级属于单间房：其它房间有直订渠道不能让本房静默漏价。
         selected_channels = []
         for item in properties:
@@ -416,23 +429,28 @@ class HostexClient:
         offset = int(params.get("offset", 0))
         reservations: list[Reservation] = []
         seen_stays: set[tuple[str, str]] = set()
+        expected_total = 0
         # 7 间房的正常窗口远低于该上限；异常情况下显式失败，禁止静默漏单。
         for _page_number in range(100):
             params["offset"] = offset
             envelope = await self._request("GET", "/reservations", params=params)
-            raw_items = envelope["data"].get("reservations", [])
-            page = [Reservation.model_validate(item) for item in raw_items]
-            new_items = [
-                item
-                for item in page
-                if (item.reservation_code, item.stay_code) not in seen_stays
-            ]
-            if page and not new_items and len(page) >= page_size:
-                raise HostexTransportError("百居易订单分页返回重复页面")
-            for item in new_items:
-                seen_stays.add((item.reservation_code, item.stay_code))
-            reservations.extend(new_items)
+            try:
+                data = _ReservationPage.model_validate(envelope.get("data"))
+            except ValidationError:
+                # 不向上层透传包含客人信息的校验错误。核验与审批回退均按查询失败处理。
+                raise HostexTransportError("百居易订单响应格式异常") from None
+            page = data.reservations
+            # 末页可能省略总数。分页中同一住宿重复时，偏移量已不能证明没有漏单。
+            expected_total = max(expected_total, data.total or 0)
+            for item in page:
+                key = (item.reservation_code, item.stay_code)
+                if key in seen_stays:
+                    raise HostexTransportError("百居易订单分页返回重复页面或重复住宿")
+                seen_stays.add(key)
+                reservations.append(item)
             if len(page) < page_size:
+                if query.offset + len(reservations) < expected_total:
+                    raise HostexTransportError("百居易订单分页结果不完整")
                 return reservations
             offset += len(page)
         raise HostexTransportError("百居易订单分页超过安全上限")

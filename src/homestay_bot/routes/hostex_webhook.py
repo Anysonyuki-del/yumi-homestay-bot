@@ -140,14 +140,11 @@ class HostexWebhookService:
             name="事件类型",
             max_length=64,
         )
-        normalized_reservation_code = (
-            _bounded_field(
-                reservation_code,
-                name="订单编号",
-                max_length=128,
-            )
-            if reservation_code is not None
-            else None
+        # 当前事件消费者只支持精确查单，不接收会退化成全量查询的无编号事件。
+        if type(reservation_code) not in (str, int) or not str(reservation_code).strip():
+            raise ValueError("百居易订单事件缺少有效订单编号")
+        normalized_reservation_code = _bounded_field(
+            str(reservation_code).strip(), name="订单编号", max_length=128
         )
         # Webhook 原文可能包含客人资料；事件表只保存同步所需白名单字段。
         safe_payload = {

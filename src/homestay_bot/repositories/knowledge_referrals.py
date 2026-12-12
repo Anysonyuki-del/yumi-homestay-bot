@@ -8,9 +8,10 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import ColumnElement, SQLColumnExpression, and_, case, func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from homestay_bot.domain.enums import KnowledgeReferralStatus, MessageOrigin
 from homestay_bot.domain.models import (
@@ -56,6 +57,23 @@ def _property_filter(column: Any, property_id: int | None) -> Any:
 def window_start(created_at: datetime) -> datetime:
     """管家消息窗口起点：平台发送时间按秒，本地创建时间截到秒后比较（V7-R5）。"""
     return created_at.replace(microsecond=0)
+
+
+def _servicer_filter(
+    source_id: int | SQLColumnExpression[int],
+    start: datetime | SQLColumnExpression[datetime],
+    end: datetime | SQLColumnExpression[datetime],
+) -> ColumnElement[bool]:
+    """列表计数和详情共用同一会话内的回复判据，两个时间端点均包含在内。"""
+    return and_(
+        Message.origin == MessageOrigin.SERVICER,
+        Message.message_type == "text",
+        Message.id > source_id,
+        Message.sent_at >= start,
+        Message.sent_at <= end,
+        Message.content.is_not(None),
+        Message.content != "",
+    )
 
 
 class SQLAlchemyKnowledgeReferralRepository:
@@ -203,6 +221,32 @@ class SQLAlchemyKnowledgeReferralRepository:
         )
         return int(count or 0)
 
+    async def servicer_counts(self, referrals: Sequence[KnowledgeReferral]) -> dict[int, int]:
+        """只对本页转交按编号分组计数；缺少来源或没有回复时由列表补零。"""
+        if not referrals:
+            return {}
+        # 同一会话可以有多个重叠窗口。沿用详情的 Python 截秒逻辑，避免数据库间
+        # 日期运算差异，按转交编号选取各自的上下界。
+        starts = {row.id: window_start(row.created_at) for row in referrals}
+        ends = {key: start + SERVICER_WINDOW for key, start in starts.items()}
+        source = aliased(Message)
+        rows = await self._session.execute(
+            select(KnowledgeReferral.id, func.count())
+            .select_from(KnowledgeReferral)
+            .join(source, source.external_message_id == KnowledgeReferral.source_message_id)
+            .join(Message, Message.conversation_id == KnowledgeReferral.conversation_id)
+            .where(
+                KnowledgeReferral.id.in_(starts.keys()),
+                _servicer_filter(
+                    source.id,
+                    case(starts, value=KnowledgeReferral.id),
+                    case(ends, value=KnowledgeReferral.id),
+                ),
+            )
+            .group_by(KnowledgeReferral.id)
+        )
+        return {referral_id: count for referral_id, count in rows}
+
     async def servicer_messages(self, referral: KnowledgeReferral) -> list[Message]:
         """转交后的管家文字消息窗口（Spec §2.6(3)，V7-R5），按（发送时间，编号）升序。
 
@@ -219,13 +263,7 @@ class SQLAlchemyKnowledgeReferralRepository:
             select(Message)
             .where(
                 Message.conversation_id == referral.conversation_id,
-                Message.origin == MessageOrigin.SERVICER,
-                Message.message_type == "text",
-                Message.id > source_id,
-                Message.sent_at >= start,
-                Message.sent_at <= start + SERVICER_WINDOW,
-                Message.content.is_not(None),
-                Message.content != "",
+                _servicer_filter(source_id, start, start + SERVICER_WINDOW),
             )
             .order_by(Message.sent_at, Message.id)
             .execution_options(populate_existing=True)

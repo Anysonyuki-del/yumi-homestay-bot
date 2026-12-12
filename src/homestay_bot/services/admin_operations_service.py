@@ -17,6 +17,7 @@ from homestay_bot.domain.enums import (
     RoomOccupancyStatus,
     RoomOperationalStatus,
 )
+from homestay_bot.domain.stay_status import HOSTEX_GUEST_PLACEHOLDER
 from homestay_bot.repositories.admin_operations import (
     ActiveRoomRecord,
     AttentionKind,
@@ -849,7 +850,12 @@ class AdminOperationsService:
                 prev = merged[-1]
                 same_guest = (
                     (prev.customer_id is not None and prev.customer_id == stay.customer_id)
-                    or (bool(prev.guest_name) and prev.guest_name == stay.guest_name)
+                    or (
+                        # 占位名相同不代表是同一位客人，真实客户号匹配仍优先。
+                        bool((prev.guest_name or "").strip())
+                        and (prev.guest_name or "").strip() != HOSTEX_GUEST_PLACEHOLDER
+                        and prev.guest_name == stay.guest_name
+                    )
                 )
                 if same_guest and prev.check_out_date == stay.check_in_date:
                     merged[-1] = replace(
@@ -1204,6 +1210,7 @@ class AdminOperationsService:
         *,
         horizon_days: int = 3,
         source_synced_at: datetime | None = None,
+        include_attention: bool = True,
     ) -> OperationsSnapshot:
         """按武汉本地日界线生成一致、只读且可直接渲染的运营快照。"""
         if horizon_days not in {3, 7, 14}:
@@ -1214,7 +1221,8 @@ class AdminOperationsService:
             observed_at = observed_at.replace(tzinfo=UTC)
         local_date = observed_at.astimezone(WUHAN_TIMEZONE).date()
         source_stale = self._source_is_stale(observed_at, source_synced_at)
-        attention = await self._repository.list_attention()
+        # 总览的房间投影不消费关注明细，避免重复执行五组查询。
+        attention = await self._repository.list_attention() if include_attention else ()
         rooms = await self._repository.list_active_rooms()
         stays = await self._repository.list_room_stays(
             local_date - timedelta(days=TIMELINE_PAST_DAYS),

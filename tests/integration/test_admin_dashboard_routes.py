@@ -87,6 +87,7 @@ class OperationsStub:
         *,
         horizon_days: int = 3,
         source_synced_at: datetime | None = None,
+        include_attention: bool = True,
     ) -> OperationsSnapshot:
         """构造一项待确认任务和一间房的近期安全投影。"""
         local_date = date(2026, 8, 11)
@@ -479,6 +480,7 @@ class StableRoomOperationsStub:
         *,
         horizon_days: int = 3,
         source_synced_at: datetime | None = None,
+        include_attention: bool = True,
     ) -> OperationsSnapshot:
         """构造已同步、可区分风险层级的房态投影，并记录收到的同步时间。"""
         self.received_sync_times.append(source_synced_at)
@@ -593,6 +595,7 @@ class StaleTimelineOperationsStub(OperationsStub):
         *,
         horizon_days: int = 3,
         source_synced_at: datetime | None = None,
+        include_attention: bool = True,
     ) -> OperationsSnapshot:
         """把默认桩的时间轴换成「本地无记录」的空日子。"""
         base = await super().snapshot(

@@ -16,15 +16,16 @@ class SyncRepositoryStub:
         """返回已验证外部联系人 ID。"""
         return self.identity
 
-    async def resolve_wecom_tag_ids(self, tag_ids):
-        """把内部标签主键映射为企业微信标签 ID。"""
-        return [f"et-{item}" for item in tag_ids]
+    async def current_tag_changes(self, customer_id, tag_ids):
+        """本地保留前两个标签，第三个已删除。"""
+        return ([f"et-{item}" for item in tag_ids if item in (1, 2)],
+                [f"et-{item}" for item in tag_ids if item == 3])
 
-    async def mark_sync_completed(self, customer_id):
-        """记录同步完成。"""
+    async def mark_sync_completed(self, customer_id, tag_ids):
+        """记录本轮同步成功。"""
         self.completed.append(customer_id)
 
-    async def mark_sync_failed(self, customer_id, error_code):
+    async def mark_sync_failed(self, customer_id, error_code, tag_ids):
         """记录同步失败。"""
         self.failed.append((customer_id, error_code))
 

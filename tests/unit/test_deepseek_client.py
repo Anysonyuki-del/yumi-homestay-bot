@@ -640,7 +640,7 @@ class HostexCallCounterStub(HostexCatalogStub):
         self.availability_calls += 1
         return await super().list_availabilities(property_ids, start_date, end_date)
 
-    async def list_reference_prices(self, start_date, end_date):
+    async def list_reference_prices(self, start_date, end_date, *, properties):
         """记录参考价调用。"""
         self.price_calls += 1
         return []
@@ -3113,7 +3113,7 @@ class _PricedHostexStub:
             PropertyAvailability(property_id=201, days=[{"date": start_date, "available": False}]),
         ]
 
-    async def list_reference_prices(self, start_date, end_date):
+    async def list_reference_prices(self, start_date, end_date, *, properties):
         """渠道参考价只有渠道编号，没有房间；L-999 不属于任何房间。"""
         from homestay_bot.integrations.hostex_client import ListingCalendarDay
 
@@ -3122,6 +3122,32 @@ class _PricedHostexStub:
                                price=price, inventory=1)
             for listing, price in (("L-101", 368), ("L-201", 428), ("L-999", 99))
         ]
+
+
+@pytest.mark.asyncio
+async def test_availability_ignores_other_rooms_and_does_not_pick_a_duplicate() -> None:
+    """同晚重复、整间重复都不能取末行报可订，未请求的房号也不能冒充候选。"""
+    from homestay_bot.integrations.hostex_client import PropertyAvailability
+
+    class Calendar(_PricedHostexStub):
+        async def list_availabilities(self, property_ids, start_date, end_date):
+            """模拟后一行恰好可订的冲突日历。"""
+            free = {"date": start_date, "available": True}
+            full = {"date": start_date, "available": False}
+            return [
+                PropertyAvailability(property_id=101, days=[full, free]),
+                PropertyAvailability(property_id=201, days=[full]),
+                PropertyAvailability(property_id=201, days=[free]),
+                PropertyAvailability(property_id=999, days=[free]),
+            ]
+
+    executor = HostexReadOnlyToolExecutor(Calendar(), local_date_provider=lambda: date(2026, 9, 25))
+    rows = await executor.execute(
+        "search_availability", {"check_in_date": "2026-09-26", "check_out_date": "2026-09-27"}
+    )
+    assert [(row["property_id"], row["stay_available"], row["days"]) for row in rows] == [
+        (101, None, []), (201, None, []),
+    ]
 
 
 @pytest.mark.asyncio
@@ -3178,7 +3204,7 @@ async def test_reference_prices_use_channel_identity_without_mixing_or_foreign_c
                 Property(id=401, title="未知", channels=[
                 {"channel_type": "airbnb", "listing_id": "unknown"}])]
 
-        async def list_reference_prices(self, start_date, end_date):
+        async def list_reference_prices(self, start_date, end_date, *, properties):
             """刻意让回退渠道先返回；同房第二渠道不能补入另一晚。"""
             return [ListingCalendarDay(channel_type=c, listing_id=i, date=d, price=p,
                 inventory=1) for c, i, d, p in [

@@ -252,6 +252,57 @@ async def test_room_conflict_stops_before_create() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("room,states", [(102, [True]), (101, [False, True]), (101, [True, True])])
+async def test_booking_requires_one_state_per_requested_room_night(room, states) -> None:
+    """即使找到可用记录，错房或同一晚重复返回也不能下单。"""
+    class Calendar(HostexStub):
+        async def list_availabilities(self, property_ids, start_date, end_date):
+            """同一天返回指定房间与状态，复现错房和冲突重复。"""
+            return [PropertyAvailability(property_id=room, days=[
+                AvailabilityDay(date=start_date, available=value) for value in states
+            ])]
+
+    hostex = Calendar()
+    service = BookingService(
+        InMemoryApprovalRepository(pending_approval()), AllowApprover(), hostex, sensitive_data()
+    )
+    result = await service.confirm_and_create(1, employee_id=1, command=valid_command())
+
+    assert result.status is ApprovalStatus.CONFLICT
+    assert hostex.create_calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changes", [
+    {"property_id": 102},
+    {"status": "cancelled"},
+    {"status": "canceled"},
+    {"status": "pending"},
+    {"rates": {"rate_amount": 399.9}},
+    {"rates": {"total_amount": "399.00000000000001"}},
+    {"rates": {"rate_amount": "NaN"}},
+    {"reservation_code": " "},
+])
+async def test_reconciliation_rejects_inexact_or_inactive_reservation(changes) -> None:
+    """即使客人、日期和创建窗口相符，也只有有效的精确订单能自动入账。"""
+    class Lookup(HostexStub):
+        async def list_reservations(self, query):
+            """从可成功核验的样本中单独替换待验证字段。"""
+            reservation, = await super().list_reservations(query)
+            return [reservation.model_copy(update=changes)]
+
+    hostex = Lookup()
+    service = BookingService(
+        InMemoryApprovalRepository(pending_approval()), AllowApprover(), hostex, sensitive_data()
+    )
+    result = await service.confirm_and_create(1, employee_id=1, command=valid_command())
+
+    assert result.status is ApprovalStatus.NEEDS_REVIEW
+    assert result.hostex_reservation_code is None
+    assert hostex.create_calls == 1
+
+
+@pytest.mark.asyncio
 async def test_ambiguous_create_result_requires_manual_review_without_retry() -> None:
     """创建订单超时后不得自动重放写请求。"""
     repository = InMemoryApprovalRepository(pending_approval())

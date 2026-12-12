@@ -370,7 +370,7 @@ def test_approval_price_groups_remain_readable_on_phone(admin_client, browser): 
                                        "currency": "USD"}]),
                 (301, "空房间", [])]]
 
-        async def list_reference_prices(self, start_date, end_date):
+        async def list_reference_prices(self, start_date, end_date, *, properties):
             """按真实渠道模型返回同日多房及长编号的未知归属。"""
             return [ListingCalendarDay(channel_type=c, listing_id=i, date=start_date,
                 price=p, inventory=1) for c, i, p in [

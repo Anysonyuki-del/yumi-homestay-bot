@@ -35,6 +35,7 @@ class ReminderRepositoryStub:
             tuple[ReminderType, date]
         ] = []
         self.context: ReminderSendContext | None = None
+        self.status = ReminderStatus.SCHEDULED
 
     async def require_order(self, order_id):
         """返回固定有效订单。"""
@@ -61,7 +62,7 @@ class ReminderRepositoryStub:
         self.reminders.append(item)
         return item
 
-    async def require_send_context(self, reminder_id):
+    async def require_send_context(self, reminder_id, *, now):
         """返回当前提醒的安全发送上下文。"""
         assert self.context is not None
         return self.context
@@ -74,11 +75,16 @@ class ReminderRepositoryStub:
         """按平台消息编号返回提醒。"""
         if message_id != "msg-accepted":
             return None
+        self.status = ReminderStatus.PLATFORM_ACCEPTED
         return SimpleNamespace(id=1, order_id=11)
 
-    async def mark_manual_followup(self, reminder_id, reason):
-        """记录转人工状态。"""
-        self.manual.append((reminder_id, reason))
+    async def get_for_update(self, reminder_id):
+        """模拟锁定当前提醒，区分发送失败和平台事后回执。"""
+        return SimpleNamespace(id=reminder_id, status=self.status)
+
+    async def mark_manual_followup(self, reminder, reason):
+        """记录已派单的提醒。"""
+        self.manual.append((reminder.id, reason))
 
     async def cancel_for_order(self, order_id):
         """记录取消订单的提醒撤销。"""
@@ -286,10 +292,11 @@ async def test_schedule_uses_four_wuhan_local_times_and_dedupe_keys() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cancelled_order_cancels_reminders_without_new_jobs() -> None:
-    """取消订单必须撤销提醒，不能继续登记发送任务。"""
+@pytest.mark.parametrize("status", ["cancelled", " EXPIRED ", "declined", "deleted"])
+async def test_cancelled_order_cancels_reminders_without_new_jobs(status) -> None:
+    """失效订单必须撤销提醒，不能继续登记发送任务。"""
     repository = ReminderRepositoryStub()
-    repository.order.status = "cancelled"
+    repository.order.status = status
     service, jobs, _, _ = build_service(repository)
 
     reminders = await service.schedule_for_order(11)
@@ -297,6 +304,55 @@ async def test_cancelled_order_cancels_reminders_without_new_jobs() -> None:
     assert reminders == []
     assert repository.cancelled_order_ids == [11]
     assert jobs.items == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("now", "status", "expected"),
+    [
+        # 武汉已跨日，即使 UTC 仍是前一天，也不能再说「明天入住」。
+        (
+            datetime(2026, 8, 1, 16, tzinfo=UTC),
+            "confirmed",
+            [
+                ReminderType.ARRIVAL_DAY,
+                ReminderType.CHECKOUT,
+                ReminderType.THANK_YOU,
+            ],
+        ),
+        (
+            datetime(2026, 8, 2, 3, tzinfo=UTC),
+            "confirmed",
+            [
+                ReminderType.ARRIVAL_DAY,
+                ReminderType.CHECKOUT,
+                ReminderType.THANK_YOU,
+            ],
+        ),
+        (
+            datetime(2026, 8, 3, 5, 59, tzinfo=UTC),
+            "confirmed",
+            [
+                ReminderType.CHECKOUT,
+                ReminderType.THANK_YOU,
+            ],
+        ),
+        (datetime(2026, 8, 3, 6, tzinfo=UTC), "confirmed", [ReminderType.THANK_YOU]),
+        (datetime(2026, 8, 3, 1, tzinfo=UTC), "checked_out", [ReminderType.THANK_YOU]),
+        (datetime(2026, 8, 3, 16, tzinfo=UTC), "confirmed", []),
+    ],
+)
+async def test_sync_skips_superseded_local_reminders(now, status, expected) -> None:
+    """补同步只保留当天仍符合语义或未来的计划，旧任务不能再次入队。"""
+    repository = ReminderRepositoryStub()
+    repository.order.status = status
+    service, jobs, _, _ = build_service(repository, now=now)
+
+    reminders = await service.schedule_for_order(11)
+
+    assert [item.reminder_type for item in reminders] == expected
+    assert [kind for kind, _ in repository.active_schedule_keys] == expected
+    assert len(jobs.items) == len(expected)
 
 
 def send_context(
@@ -534,7 +590,7 @@ async def test_missing_verified_customer_context_creates_manual_contact() -> Non
     repository = ReminderRepositoryStub()
     reminder = SimpleNamespace(id=1, order_id=11)
 
-    async def unavailable(reminder_id):
+    async def unavailable(reminder_id, *, now):
         """模拟仓储无法找到属于订单客户的已验证微信会话。"""
         raise ReminderSendUnavailable(
             reminder,
@@ -561,7 +617,7 @@ async def test_cancelled_reminder_job_finishes_without_manual_task() -> None:
     repository = ReminderRepositoryStub()
     reminder = SimpleNamespace(id=1, order_id=11)
 
-    async def cancelled(reminder_id):
+    async def cancelled(reminder_id, *, now):
         """模拟任务领取前提醒已经撤销。"""
         raise ReminderSendUnavailable(
             reminder,

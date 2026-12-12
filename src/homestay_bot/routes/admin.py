@@ -47,6 +47,7 @@ class AdminOperationsServicePort(Protocol):
         *,
         horizon_days: int = 3,
         source_synced_at: datetime | None = None,
+        include_attention: bool = True,
     ) -> OperationsSnapshot:
         """返回同一观察时间下的待办与房态快照。"""
 
@@ -263,6 +264,8 @@ async def admin_dashboard(request: Request) -> Response:
     try:
         operations = await _operations_service(request).snapshot(
             observed_at,
+            # 总览已统计关注记录，「先处理」只取房间风险，不再加载全部人工事项。
+            include_attention=False,
             # 必须与房间视图取同一个同步时间：不传就默认 None，快照会把每间房都
             # 判成来源过期，于是「先处理」整列变成「先确认百居易实时房态」且没有
             # 任何可点的去向——同一份数据在两个视图里给出互相矛盾的可信度。

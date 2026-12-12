@@ -52,9 +52,12 @@ _GATE_INFRASTRUCTURE = {
     "src/homestay_bot/integrations/wecom/api_client.py",
     "src/homestay_bot/integrations/wecom/schemas.py",
     "src/homestay_bot/repositories/operations.py",
+    # 生命周期提醒仓储与调度仅随 operations 暂停冲突提醒时导入，不参与交互式客服回复门禁。
+    "src/homestay_bot/repositories/lifecycle_reminders.py",
     "src/homestay_bot/repositories/runtime_config.py",
     # 员工转人工卡片与固定状态提示，不经过模型也不改写机器人回复（1.58.0）。
     "src/homestay_bot/services/handoff_card.py",
+    "src/homestay_bot/services/lifecycle_reminders.py",
     "src/homestay_bot/services/runtime_config_cipher.py",
 }
 

@@ -18,7 +18,7 @@ class HostexReadStub:
         """返回空房源目录。"""
         return []
 
-    async def list_reference_prices(self, start_date, end_date):
+    async def list_reference_prices(self, start_date, end_date, *, properties):
         """返回空参考价。"""
         return []
 

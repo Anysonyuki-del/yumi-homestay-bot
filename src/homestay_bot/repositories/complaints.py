@@ -199,6 +199,15 @@ class SQLAlchemyComplaintRepository:
             return cast(ComplaintReview, existing)
         return review
 
+    async def mark_analysis_failed(self, review_id: int, version: int | None) -> None:
+        """仅将本轮仍在等待分析的客诉转为可退回状态，迟到失败不改变人工处理结果。"""
+        await self._transition(
+            review_id,
+            allowed=frozenset({_S.PENDING_ANALYSIS, _S.RETURNED}),
+            expected_version=version,
+            values={"status": _S.ANALYSIS_FAILED},
+        )
+
     async def mark_ready(
         self,
         review_id: int,

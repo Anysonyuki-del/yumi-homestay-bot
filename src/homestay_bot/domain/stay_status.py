@@ -3,6 +3,14 @@
 from collections.abc import Collection
 from datetime import date
 
+# 百居易缺失姓名时仅用于界面展示，不能作为跨订单的身份依据。
+HOSTEX_GUEST_PLACEHOLDER = "百居易客户"
+
+
+class StayIdentityConflict(ValueError):
+    """同一订单编号出现多条住宿，当前单住宿模型不能无损写入。"""
+
+
 _CHECKED_OUT_STATUSES: frozenset[str] = frozenset({"checked_out", "completed"})
 EXCLUDED_STAY_STATUSES: frozenset[str] = frozenset(
     {"cancelled", "canceled", "declined", "expired", "deleted"}

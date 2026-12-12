@@ -7,7 +7,9 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from homestay_bot.domain.enums import Language, ReminderType
+from homestay_bot.domain.enums import Language, ReminderStatus, ReminderType
+from homestay_bot.domain.models import LifecycleReminder, StayOrder
+from homestay_bot.domain.stay_status import is_checked_out_stay_status, is_excluded_stay_status
 from homestay_bot.integrations.wecom.api_client import WeComApiError
 from homestay_bot.services.guest_reply_policy import remove_ungrounded_property_claims
 from homestay_bot.worker import RetrySafeJobError
@@ -68,8 +70,10 @@ class ReminderRepository(Protocol):
     async def require_send_context(
         self,
         reminder_id: int,
+        *,
+        now: datetime,
     ) -> ReminderSendContext:
-        """锁定提醒并返回客户隔离后的发送上下文。"""
+        """锁定并复核当前计划，再返回客户隔离后的发送上下文。"""
 
     async def cancel_for_order(self, order_id: int) -> int:
         """撤销订单尚未发送的提醒。"""
@@ -91,12 +95,11 @@ class ReminderRepository(Protocol):
     async def find_by_message_id(self, message_id: str) -> Any | None:
         """按企业微信消息编号查找提醒。"""
 
-    async def mark_manual_followup(
-        self,
-        reminder_id: int,
-        reason: str,
-    ) -> None:
-        """把提醒转为人工跟进。"""
+    async def get_for_update(self, reminder_id: int) -> LifecycleReminder | None:
+        """锁内重读提醒，避免跨事务使用发送前的状态。"""
+
+    async def mark_manual_followup(self, reminder: LifecycleReminder, reason: str) -> None:
+        """在提醒锁内记录已经派单的人工跟进。"""
 
 
 class ReminderJobQueue(Protocol):
@@ -193,15 +196,27 @@ class TourismReminderWeatherProvider:
         )
 
 
+def reminder_schedule(order: StayOrder, now: datetime) -> dict[ReminderType, datetime]:
+    """调度和投递共用武汉计划，避免补同步或队列积压时补发已过时的相对日期文案。"""
+    if is_excluded_stay_status(order.status) or order.check_in_date >= order.check_out_date:
+        return {}
+    local_now = now.astimezone(WUHAN_TIMEZONE)
+    schedule = {
+        ReminderType.PRE_ARRIVAL: datetime.combine(
+            order.check_in_date - timedelta(days=1), time(18), WUHAN_TIMEZONE
+        ),
+        ReminderType.ARRIVAL_DAY: datetime.combine(order.check_in_date, time(10), WUHAN_TIMEZONE),
+        ReminderType.CHECKOUT: datetime.combine(order.check_out_date, time(9), WUHAN_TIMEZONE),
+        ReminderType.THANK_YOU: datetime.combine(order.check_out_date, time(14), WUHAN_TIMEZONE),
+    }
+    # 已退房或已到感谢时间，只保留当天仍有意义的感谢，不能再催退房。
+    if is_checked_out_stay_status(order.status) or local_now >= schedule[ReminderType.THANK_YOU]:
+        schedule = {ReminderType.THANK_YOU: schedule[ReminderType.THANK_YOU]}
+    return {kind: at for kind, at in schedule.items() if at.date() >= local_now.date()}
+
+
 class LifecycleReminderService:
     """调度四个武汉时区提醒，并执行安全发送与异步失败回退。"""
-
-    _schedule = (
-        (ReminderType.PRE_ARRIVAL, -1, time(18, 0)),
-        (ReminderType.ARRIVAL_DAY, 0, time(10, 0)),
-        (ReminderType.CHECKOUT, 0, time(9, 0)),
-        (ReminderType.THANK_YOU, 0, time(14, 0)),
-    )
 
     def __init__(
         self,
@@ -224,45 +239,29 @@ class LifecycleReminderService:
         self._before_external = before_external
 
     async def schedule_for_order(self, order_id: int) -> list[Any]:
-        """按订单入住退房日期幂等登记四个生命周期提醒。"""
+        """只登记当前订单仍适用的提醒，同时撤销补同步前遗留的旧计划。"""
         order = await self._reminders.require_order(order_id)
-        if str(order.status).lower() in {"cancelled", "canceled"}:
+        if is_excluded_stay_status(order.status):
             await self._reminders.cancel_for_order(order.id)
             return []
-        schedule_fields: list[
-            tuple[ReminderType, date, datetime]
-        ] = []
-        for reminder_type, day_offset, local_time in self._schedule:
-            base_date = (
-                order.check_in_date
-                if reminder_type
-                in {ReminderType.PRE_ARRIVAL, ReminderType.ARRIVAL_DAY}
-                else order.check_out_date
-            )
-            local_date = base_date + timedelta(days=day_offset)
-            scheduled_at = datetime.combine(
-                local_date,
-                local_time,
-                tzinfo=WUHAN_TIMEZONE,
-            ).astimezone(UTC)
-            schedule_fields.append(
-                (reminder_type, local_date, scheduled_at)
-            )
+        schedule = reminder_schedule(order, self._now_provider())
         await self._reminders.cancel_obsolete_for_order(
-            order.id,
-            [
-                (reminder_type, local_date)
-                for reminder_type, local_date, _ in schedule_fields
-            ],
+            order.id, [(kind, at.date()) for kind, at in schedule.items()]
         )
         created: list[Any] = []
-        for reminder_type, local_date, scheduled_at in schedule_fields:
+        for reminder_type, local_at in schedule.items():
+            local_date = local_at.date()
+            scheduled_at = local_at.astimezone(UTC)
             reminder = await self._reminders.ensure_reminder(
                 order_id=order.id,
                 reminder_type=reminder_type,
                 scheduled_local_date=local_date,
                 scheduled_at=scheduled_at,
             )
+            created.append(reminder)
+            # 已受理或转人工的旧计划不再入队，即使旧作业已被保留期清理。
+            if reminder.status is not ReminderStatus.SCHEDULED:
+                continue
             dedupe_key = (
                 f"lifecycle:{order.id}:{reminder_type.value}:"
                 f"{local_date.isoformat()}"
@@ -273,31 +272,50 @@ class LifecycleReminderService:
                 available_at=scheduled_at,
                 dedupe_key=dedupe_key,
             )
-            created.append(reminder)
         return created
 
-    async def deliver(self, reminder_id: int) -> None:
-        """复核窗口和条数后发送，平台受理不等同客户收到。"""
+    async def _delivery_context(self, reminder_id: int) -> ReminderSendContext | None:
+        """每次取最新计划、会话和额度，失效计划静默结束，缺少发送条件才转人工。"""
+        now = self._now_provider().astimezone(UTC)
         try:
-            context = await self._reminders.require_send_context(
-                reminder_id
-            )
+            context = await self._reminders.require_send_context(reminder_id, now=now)
         except ReminderSendUnavailable as error:
             if error.requires_manual:
-                await self._manual(error.reminder, error.reason)
-            return
-        now = self._now_provider().astimezone(UTC)
-        guest_at = context.last_guest_at.astimezone(UTC)
-        if now - guest_at > timedelta(hours=48):
-            await self._manual(context.reminder, "send_window_expired")
-            return
+                await self._manual(reminder_id, error.reason)
+            return None
+        if now - context.last_guest_at.astimezone(UTC) > timedelta(hours=48):
+            await self._manual(reminder_id, "send_window_expired")
+            return None
         if context.sent_count >= 5:
-            await self._manual(context.reminder, "send_count_limit")
+            await self._manual(reminder_id, "send_count_limit")
+            return None
+        return context
+
+    async def deliver(self, reminder_id: int) -> None:
+        """外部查询不持锁，查询后重新确认订单与收件人，平台受理不等同客户收到。"""
+        context = await self._delivery_context(reminder_id)
+        if context is None:
             return
+        weather = ""
+        if context.reminder.reminder_type is ReminderType.PRE_ARRIVAL and self._weather is not None:
+            district, target_date = context.district, context.order.check_in_date
+            if self._before_external is not None:
+                await self._before_external()
+            try:
+                summary = await self._weather.forecast(district, target_date)
+            except Exception:
+                # 天气是附加信息，查询失败仍须重新核对计划后才能用固定提示。
+                pass
+            else:
+                weather = self._safe_weather_summary(summary)
+            context = await self._delivery_context(reminder_id)
+            if context is None:
+                return
+            if (district, target_date) != (context.district, context.order.check_in_date):
+                weather = ""
+        content = self._build_content(context, weather)
         if self._before_external is not None:
-            # 读取上下文可能持有提醒行锁；网络调用前提交快照并释放锁。
             await self._before_external()
-        content = await self._build_content(context)
         try:
             message_id = await self._sender.send_text(
                 context.open_kfid,
@@ -306,17 +324,9 @@ class LifecycleReminderService:
             )
         except httpx.ConnectError as error:
             raise RetrySafeJobError("企业微信连接尚未建立") from error
-        except httpx.TimeoutException:
-            await self._manual(
-                context.reminder,
-                "send_result_uncertain",
-            )
-            return
         except httpx.RequestError:
-            await self._manual(
-                context.reminder,
-                "send_result_uncertain",
-            )
+            # 超时等异常无法确认平台是否已受理，不能重发。
+            await self._manual(reminder_id, "send_result_uncertain")
             return
         except WeComApiError as error:
             reason = (
@@ -324,7 +334,7 @@ class LifecycleReminderService:
                 if error.error_code == 95001
                 else f"wecom_error_{error.error_code}"
             )
-            await self._manual(context.reminder, reason)
+            await self._manual(reminder_id, reason)
             return
         await self._reminders.mark_platform_accepted(
             reminder_id,
@@ -346,37 +356,36 @@ class LifecycleReminderService:
         )
         if reminder is None:
             return False
-        await self._manual(reminder, f"wecom_fail_{fail_type}")
+        await self._manual(
+            reminder.id, f"wecom_fail_{fail_type}", expected_status=ReminderStatus.PLATFORM_ACCEPTED
+        )
         return True
 
-    async def _manual(self, reminder: Any, reason: str) -> None:
-        """先建立幂等人工任务，再结束自动发送状态。"""
-        await self._tasks.create_manual_contact(reminder, reason)
-        await self._reminders.mark_manual_followup(
-            int(reminder.id),
-            reason,
-        )
+    async def _manual(
+        self,
+        reminder_id: int,
+        reason: str,
+        *,
+        expected_status: ReminderStatus = ReminderStatus.SCHEDULED,
+    ) -> None:
+        """先在行锁内确认仍可转人工，再在同一事务派单，避免撤销后误派任务。"""
+        reminder = await self._reminders.get_for_update(reminder_id)
+        if reminder is not None and reminder.status is ReminderStatus.CANCELLED:
+            # 在途超时或已受理后的失败回执只留证据，订单真正恢复时再转人工。
+            if reason == "send_result_uncertain" or reason.startswith("wecom_fail_"):
+                reminder.failure_reason = reason
+            return
+        if reminder is not None and reminder.status is expected_status:
+            # worker 会捕获处理器异常再登记失败，建单失败时还要允许终态回调接管。
+            await self._tasks.create_manual_contact(reminder, reason)
+            await self._reminders.mark_manual_followup(reminder, reason)
 
-    async def _build_content(self, context: ReminderSendContext) -> str:
-        """构造不含网址和凭证的确定性客户提醒。"""
+    @staticmethod
+    def _build_content(context: ReminderSendContext, weather: str) -> str:
+        """只按复核后的订单事实和适用的天气摘要构造不含网址和凭证的提醒。"""
         reminder_type = context.reminder.reminder_type
         if reminder_type is ReminderType.PRE_ARRIVAL:
-            weather = (
-                "武汉天气可能变化，出发前请留意降雨和气温。"
-            )
-            if self._weather is not None:
-                try:
-                    summary = await self._weather.forecast(
-                        context.district,
-                        context.order.check_in_date,
-                    )
-                except Exception:
-                    # 天气是附加信息，查询失败不得阻止必要的入住提醒。
-                    pass
-                else:
-                    safe_summary = self._safe_weather_summary(summary)
-                    if safe_summary:
-                        weather = safe_summary
+            weather = weather or "武汉天气可能变化，出发前请留意降雨和气温。"
             content = (
                 f"温馨提醒：您明天将入住{context.property_title}。"
                 f"路线提示：{context.address_hint or '请提前告知出发位置，管家会协助确认路线。'}"

@@ -334,6 +334,31 @@ async def test_list_reservations_serializes_date_filters() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("envelope", [[], {"error_code": None, "data": {"reservations": []}}])
+async def test_reservation_lookup_treats_invalid_envelopes_as_transport_errors(envelope) -> None:
+    """顶层结构或业务码异常时沿用查询失败分支，不能卡在创建中。"""
+    transport = json_transport(lambda request: httpx.Response(200, json=envelope))
+    async with HostexClient("secret", transport=transport, sleeper=_instant_sleep) as client:
+        with pytest.raises(HostexTransportError):
+            await client.list_reservations(ReservationQuery())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", [
+    None, {}, {"total": 1}, {"reservations": None}, {"reservations": {}},
+    {"reservations": [{}]}, {"reservations": [], "total": 1},
+])
+async def test_list_reservations_rejects_incomplete_page(data) -> None:
+    """业务码成功也不能把不明结果当作无订单，否则审批可错误回退重下。"""
+    transport = json_transport(lambda request: httpx.Response(
+        200, json={"error_code": 0, "data": data}
+    ))
+    async with HostexClient("secret", transport=transport) as client:
+        with pytest.raises(HostexTransportError):
+            await client.list_reservations(ReservationQuery())
+
+
+@pytest.mark.asyncio
 async def test_list_reservations_fetches_all_pages() -> None:
     """订单查询必须翻完 offset/limit 分页，避免对账窗口静默漏单。"""
     requests: list[httpx.Request] = []
@@ -672,3 +697,23 @@ async def test_a_broken_recorder_never_breaks_the_business_call() -> None:
     )
     async with HostexClient("token", transport=ok, record=broken) as client:
         assert await client.list_properties() == []
+
+
+@pytest.mark.parametrize("last_total", [None, 2])
+async def test_reservation_page_preserves_earlier_total(last_total) -> None:
+    """第一页已声明三笔，尾页省略或缩小总数都不应让两笔通过。"""
+    row = {
+        "reservation_code": "R", "stay_code": "A", "property_id": 101,
+        "check_in_date": "2026-08-01", "check_out_date": "2026-08-02",
+        "status": "accepted", "created_at": "2026-07-29T00:00:00Z",
+    }
+    pages = iter([
+        {"total": 3, "reservations": [row, {**row, "stay_code": "B"}]},
+        {"reservations": [], "total": last_total} if last_total else {"reservations": []},
+    ])
+    transport = json_transport(lambda request: httpx.Response(
+        200, json={"error_code": 0, "data": next(pages)}
+    ))
+    async with HostexClient("secret", transport=transport) as client:
+        with pytest.raises(HostexTransportError, match="不完整"):
+            await client.list_reservations(ReservationQuery(limit=2))

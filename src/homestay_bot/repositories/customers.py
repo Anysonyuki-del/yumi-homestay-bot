@@ -1166,9 +1166,7 @@ class SQLAlchemyCustomerRepository:
         for link in links:
             if link.tag_id in removed:
                 await self._session.delete(link)
-            elif link.tag_id in requested:
-                link.sync_pending = True
-                link.last_sync_error_code = None
+            # 保留项没有外部写入，不能重置上次同步结果，也不能覆盖尚待重试的错误。
         for tag_id in added:
             self._session.add(
                 CustomerTagLink(
@@ -1495,59 +1493,45 @@ class SQLAlchemyCustomerRepository:
         )
         return str(external_id) if external_id is not None else None
 
-    async def resolve_wecom_tag_ids(self, tag_ids: list[int]) -> list[str]:
-        """把内部标签主键解析为非空企业微信标签编号。"""
-        if not tag_ids:
-            return []
-        mapped_ids = (
-            await self._session.scalars(
-                select(CustomerTag.wecom_tag_id).where(
-                    CustomerTag.id.in_(tag_ids),
-                    CustomerTag.wecom_tag_id.is_not(None),
-                )
+    async def current_tag_changes(
+        self, customer_id: int, tag_ids: list[int]
+    ) -> tuple[list[str], list[str]]:
+        """只在本作业触及的标签内，按当前关联决定增删，旧重试不能反转新意图。"""
+        rows = await self._session.execute(
+            select(CustomerTag.wecom_tag_id, CustomerTagLink.tag_id)
+            .outerjoin(
+                CustomerTagLink,
+                (CustomerTagLink.tag_id == CustomerTag.id)
+                & (CustomerTagLink.customer_id == customer_id),
             )
-        ).all()
-        return [
-            str(mapped_id)
-            for mapped_id in mapped_ids
-            if mapped_id is not None
-        ]
-
-    async def mark_sync_completed(self, customer_id: int) -> None:
-        """清除客户当前标签的待同步标记。"""
-        links = list(
-            (
-                await self._session.scalars(
-                    select(CustomerTagLink).where(
-                        CustomerTagLink.customer_id == customer_id
-                    )
-                )
-            ).all()
+            .where(CustomerTag.id.in_(tag_ids), CustomerTag.wecom_tag_id.is_not(None))
+            .order_by(CustomerTag.id)
         )
-        for link in links:
-            link.sync_pending = False
-            link.last_sync_error_code = None
-        await self._session.flush()
+        added: list[str] = []
+        removed: list[str] = []
+        for mapped_id, linked in rows:
+            if mapped_id:
+                (added if linked is not None else removed).append(mapped_id)
+        return added, removed
+
+    async def mark_sync_completed(
+        self, customer_id: int, tag_ids: list[int] | None = None
+    ) -> None:
+        """作业只清理本次范围，未配置同步时由管理入口清理整个客户。"""
+        statement = update(CustomerTagLink).where(CustomerTagLink.customer_id == customer_id)
+        if tag_ids is not None:
+            statement = statement.where(CustomerTagLink.tag_id.in_(tag_ids))
+        await self._session.execute(statement.values(sync_pending=False, last_sync_error_code=None))
 
     async def mark_sync_failed(
-        self,
-        customer_id: int,
-        error_code: str,
+        self, customer_id: int, error_code: str, tag_ids: list[int]
     ) -> None:
-        """保留客户当前标签待同步并只记录错误类型。"""
-        links = list(
-            (
-                await self._session.scalars(
-                    select(CustomerTagLink).where(
-                        CustomerTagLink.customer_id == customer_id
-                    )
-                )
-            ).all()
+        """只给本次同步涉及的关联保留待同步状态和错误类型。"""
+        await self._session.execute(
+            update(CustomerTagLink)
+            .where(CustomerTagLink.customer_id == customer_id, CustomerTagLink.tag_id.in_(tag_ids))
+            .values(sync_pending=True, last_sync_error_code=error_code[:64])
         )
-        for link in links:
-            link.sync_pending = True
-            link.last_sync_error_code = error_code[:64]
-        await self._session.flush()
 
     async def _is_test_account(self, customer_id: int) -> bool:
         """客户是否带启用中的「测试专用号」标签；清空测试数据只对这类客户开放。"""

@@ -129,6 +129,10 @@ class ComplaintReviewJobService:
         review = await self._reviews.get(review_id)
         if review is None:
             raise LookupError("客诉记录不存在")
+        # 初次分析从第 0 版开始。旧版退回作业只有 review_id，按现有待分析状态处理。
+        version = payload.get("version", 0 if "source_message_id" in payload else None)
+        if version is not None and review.version != version:
+            return
         if review.status not in {
             ComplaintReviewStatus.PENDING_ANALYSIS,
             ComplaintReviewStatus.RETURNED,

@@ -1091,3 +1091,65 @@ async def test_interrupted_deferred_wait_is_resumed_not_terminated(
             assert job.payload == {"marker": "kept"} and job.locked_at is None
 
     await engine.dispose()
+
+
+@pytest.mark.parametrize("interrupted", [True, False])
+async def test_failed_analysis_and_reminder_have_actionable_outcomes(
+    sqlite_factory, interrupted
+) -> None:
+    """正常耗尽与进程重启两条路径都要让员工接手，并保留人工新状态。"""
+    from homestay_bot.domain.enums import ReminderStatus, ReminderType
+    from homestay_bot.domain.models import (
+        BusinessTask,
+        LifecycleReminder,
+        PropertyProfile,
+        StayOrder,
+    )
+    from homestay_bot.services.complaint_admin_service import ComplaintAdminService
+
+    now = datetime.now(UTC)
+    async with sqlite_factory() as session:
+        conversation = Conversation(open_kfid="test", external_userid="guest")
+        session.add_all([conversation, PropertyProfile(id=101, title="合成房")])
+        await session.flush()
+        review = ComplaintReview(conversation_id=conversation.id, source_message_id="complaint",
+                                 reason="complaint", risk_level="high")
+        order = StayOrder(hostex_reservation_code="test", stay_code="s", property_id=101,
+                          status="confirmed", check_in_date=now.date(),
+                          check_out_date=now.date() + timedelta(days=1))
+        session.add_all([review, order])
+        await session.flush()
+        reminder = LifecycleReminder(
+            order_id=order.id, reminder_type=ReminderType.ARRIVAL_DAY,
+            scheduled_local_date=now.date(), scheduled_at=now, status=ReminderStatus.SCHEDULED,
+        )
+        session.add(reminder)
+        await session.flush()
+        repo = SQLAlchemyJobRepository(session)
+        jobs = [
+            await repo.enqueue("lifecycle_send", {"reminder_id": reminder.id}),
+            await repo.enqueue("complaint_review_generate", {"review_id": review.id, "version": 0}),
+        ]
+        for job in jobs:
+            job.status = JobStatus.RUNNING
+            job.locked_at = now - timedelta(minutes=10)
+            job.attempts = 3
+        await session.commit()
+        if interrupted:
+            assert await repo.recover_stale(before=now) == 2
+        else:
+            for job in jobs:
+                await repo.mark_failed(
+                    job, error_code="TimeoutError", retry_allowed=True, max_attempts=3,
+                )
+        await session.commit()
+        await session.refresh(review)
+        await session.refresh(reminder)
+        assert review.status is ComplaintReviewStatus.ANALYSIS_FAILED
+        assert ComplaintAdminService._actions(review, in_flight=False)["return"]
+        assert reminder.status is ReminderStatus.MANUAL_FOLLOWUP
+        assert (await session.scalars(select(BusinessTask.dedupe_key))).all() == [
+            f"lifecycle-manual:{reminder.id}"
+        ]
+        assert all(job.status is JobStatus.FAILED for job in jobs)
+        assert await repo.recover_stale(before=now) == 0

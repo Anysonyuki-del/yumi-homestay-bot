@@ -21,7 +21,9 @@ from homestay_bot.domain.models import (
     Job,
     KnowledgeReferral,
 )
+from homestay_bot.repositories.complaints import SQLAlchemyComplaintRepository
 from homestay_bot.repositories.conversations import SQLAlchemyMessageRepository
+from homestay_bot.repositories.lifecycle_reminders import fail_scheduled_reminder
 from homestay_bot.worker import DEFERRED_RETRY_MAX_ATTEMPTS, DeferredRetryJobError
 
 GUEST_IMAGE_JOB_TYPE = "wecom_send_image"
@@ -246,8 +248,8 @@ class SQLAlchemyJobRepository:
                 status=JobStatus.FAILED,
                 locked_at=None,
                 last_error_code="stale_retry_limit",
-                payload={},
             )
+            .returning(Job)
         )
         retry_statement = (
             update(Job)
@@ -271,13 +273,13 @@ class SQLAlchemyJobRepository:
         deferred_retried = cast(
             CursorResult[Any], await self._session.execute(deferred_retry_statement)
         )
-        for job in failed_jobs:
+        # 只补偿本事务真正终结的作业，先用原载荷定位业务对象，再清空。
+        maxed_out = (await self._session.scalars(maxed_out_statement)).all()
+        for job in (*failed_jobs, *maxed_out):
             if job.job_type == GUEST_IMAGE_JOB_TYPE:
                 await self.enqueue_unknown_image_review(job)
+            await self._settle_failed_work(job)
             job.payload = {}
-        maxed_out = cast(
-            CursorResult[Any], await self._session.execute(maxed_out_statement)
-        )
         retried = cast(
             CursorResult[Any], await self._session.execute(retry_statement)
         )
@@ -285,7 +287,7 @@ class SQLAlchemyJobRepository:
         return (
             len(failed_jobs)
             + int(deferred_retried.rowcount)
-            + int(maxed_out.rowcount)
+            + len(maxed_out)
             + int(retried.rowcount)
         )
 
@@ -477,6 +479,21 @@ class SQLAlchemyJobRepository:
         # 仍按保留期清理（retention.JOB_RETENTION_DAYS）。
         await self._session.flush()
 
+    async def _settle_failed_work(self, job: Job) -> None:
+        """重试耗尽和进程中断共用终态补偿，业务记录与作业在同一事务中终结。"""
+        if job.job_type == "lifecycle_send":
+            reminder_id = job.payload.get("reminder_id")
+            if type(reminder_id) is int:
+                await fail_scheduled_reminder(self._session, reminder_id, "send_result_uncertain")
+        elif job.job_type == "complaint_review_generate":
+            review_id = job.payload.get("review_id")
+            # 已有的首次分析任务带来源编号，旧版退回任务只有 review_id。
+            version = job.payload.get("version", 0 if "source_message_id" in job.payload else None)
+            if type(review_id) is int and (version is None or type(version) is int):
+                await SQLAlchemyComplaintRepository(self._session).mark_analysis_failed(
+                    review_id, version
+                )
+
     async def mark_failed(
         self,
         job: Job,
@@ -496,5 +513,6 @@ class SQLAlchemyJobRepository:
             )
         else:
             job.status = JobStatus.FAILED
+            await self._settle_failed_work(job)
             # 失败终态同样保留载荷，排障时能看到发了什么（1.41.0）。
         await self._session.flush()

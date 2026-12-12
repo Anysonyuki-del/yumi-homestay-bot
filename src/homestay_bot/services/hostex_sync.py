@@ -4,6 +4,7 @@ from datetime import date
 from typing import Any, Protocol, runtime_checkable
 
 from homestay_bot.domain.models import BusinessTask, HostexWebhookEvent, StayOrder
+from homestay_bot.domain.stay_status import StayIdentityConflict, is_excluded_stay_status
 from homestay_bot.integrations.hostex_client import (
     Reservation,
     ReservationQuery,
@@ -43,6 +44,9 @@ class OperationsSyncPort(Protocol):
 
     async def upsert_reservation(self, reservation: Reservation) -> StayOrder:
         """幂等写入订单。"""
+
+    async def pause_conflicting_reminders(self, reservation_code: str) -> None:
+        """在当前事务暂停身份冲突订单的待发提醒。"""
 
     async def mark_event_completed(self, event: HostexWebhookEvent) -> bool:
         """仅在事件状态未变化时标记处理完成。"""
@@ -114,19 +118,27 @@ class HostexSyncService:
     async def handle_event(self, event_key: str) -> None:
         """精确查询事件订单并完成幂等 upsert。"""
         event = await self._operations.require_pending_event(event_key)
+        # 已入队的旧事件也必须核验，空编号会令客户端省略过滤条件。
+        code = (event.reservation_code or "").strip()
+        if not code:
+            raise HostexSyncConflict(event.event_key, 0)
         if self._before_external is not None:
             # 事件读取可能持有行锁；提交快照后再访问百居易，缩短锁和连接占用。
             await self._before_external()
         matches = await self._hostex.list_reservations(
-            ReservationQuery(reservation_code=event.reservation_code)
+            ReservationQuery(reservation_code=code)
         )
-        if len(matches) != 1:
+        if len(matches) != 1 or matches[0].reservation_code != code:
+            # 只处理当前事件订单号的明确住宿冲突，空响应或无关订单不能撤销本单。
+            if len({item.stay_code for item in matches if item.reservation_code == code}) > 1:
+                await self._operations.pause_conflicting_reminders(code)
             raise HostexSyncConflict(event.event_key, len(matches))
-        await self._sync_reservation(matches[0])
+        order = await self._sync_reservation(matches[0])
+        await self._ensure_turnover(matches[0], order.id)
         await self._operations.mark_event_completed(event)
 
-    async def reconcile(self, start_date: date, end_date: date) -> int:
-        """补回与运营窗口重叠的遗漏订单。
+    async def reconcile(self, start_date: date, end_date: date) -> int | None:
+        """补回运营窗口遗漏订单。部分订单有身份冲突时返回 None，不刷新全店心跳。
 
         只按入住日过滤会漏掉仍在住的长住单：三天前入住、两天后离店的订单既不在
         入住日窗口内，也就补不回来，而心跳照常成功，运营页把这间房显示成空闲。
@@ -149,12 +161,34 @@ class HostexSyncService:
                 end_check_out_date=end_date,
             )
         )
-        merged: dict[tuple[str, str], Reservation] = {}
+        # 现库每个订单号只能存一笔住宿。先检查整个批次，不能先写第一间再丢掉第二间。
+        merged: dict[str, Reservation] = {}
+        conflicts: set[str] = set()
         for reservation in (*by_check_in, *by_check_out):
-            merged[(reservation.reservation_code, reservation.stay_code)] = reservation
-        for reservation in merged.values():
-            await self._sync_reservation(reservation)
+            code = reservation.reservation_code
+            if code in merged and merged[code].stay_code != reservation.stay_code:
+                conflicts.add(code)
+            merged[code] = reservation
+        # 外调台账独立写库，必须在订单写事务开始前完成最后一次网络读取。
         await self._sync_property_titles()
+        # 同房同日只有一个周转键。整批先让取消或改期的旧单释放任务，再接入新单，
+        # 否则新单排在前面时会复用即将失效的旧任务，直到下轮对账才恢复。
+        synced: list[tuple[Reservation, int]] = []
+        for code, reservation in merged.items():
+            if code in conflicts:
+                await self._operations.pause_conflicting_reminders(code)
+                continue
+            try:
+                order = await self._sync_reservation(reservation)
+            except StayIdentityConflict:
+                conflicts.add(code)
+            else:
+                synced.append((reservation, order.id))
+        for reservation, order_id in synced:
+            await self._ensure_turnover(reservation, order_id)
+        if conflicts:
+            logger.warning("百居易住宿编号冲突，保留原订单待核实：count=%d", len(conflicts))
+            return None
         return len(merged)
 
     async def _sync_property_titles(self) -> None:
@@ -168,25 +202,32 @@ class HostexSyncService:
         ):
             return
         try:
-            changed = await self._operations.sync_property_titles(
-                await self._hostex.list_properties()
-            )
+            properties = await self._hostex.list_properties()
         except Exception as error:
             logger.warning("百居易房名同步失败，订单对账不受影响：error_type=%s",
                            type(error).__name__)
             return
+        # 写库失败交给外层回滚，不在已失效的事务里继续同步订单。
+        changed = await self._operations.sync_property_titles(properties)
         if changed:
             logger.info("百居易房名已同步：changed=%s", changed)
 
-    async def _sync_reservation(self, reservation: Reservation) -> StayOrder:
-        """写入一笔订单，并为未取消订单创建唯一周转保洁任务。"""
-        order = await self._operations.upsert_reservation(reservation)
-        if reservation.status.lower() not in {"cancelled", "canceled"}:
+    async def _ensure_turnover(self, reservation: Reservation, order_id: int) -> None:
+        """单笔事件和批量对账共用有效订单的周转创建与恢复规则。"""
+        if not is_excluded_stay_status(reservation.status):
             await self._operations.create_turnover(
                 property_id=reservation.property_id,
                 service_date=reservation.check_out_date,
-                order_id=order.id,
+                order_id=order_id,
             )
+
+    async def _sync_reservation(self, reservation: Reservation) -> StayOrder:
+        """同步订单、提醒并复核旧任务，周转创建由调用方在复核完成后执行。"""
+        try:
+            order = await self._operations.upsert_reservation(reservation)
+        except StayIdentityConflict:
+            await self._operations.pause_conflicting_reminders(reservation.reservation_code)
+            raise
         if self._lifecycle is not None:
             # 取消订单也必须进入同一入口，由生命周期服务撤销既有提醒。
             await self._lifecycle.schedule_for_order(order.id)

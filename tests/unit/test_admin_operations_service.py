@@ -793,3 +793,26 @@ def test_next_step_does_not_send_you_to_an_empty_task_list() -> None:
         assert url == room_url, scenario
         assert label == "查看房间准备情况", scenario
         assert "尚未生成" not in reason, scenario
+
+
+async def test_anonymous_turnover_and_dashboard_room_projection(sqlite_factory) -> None:
+    """匿名跨客换房仍显示交接，房间投影不需要关注列表。"""
+    from unittest.mock import AsyncMock
+
+    today = date(2026, 8, 2)
+    repo = AsyncMock()
+    repo.list_active_rooms.return_value = [
+        ActiveRoomRecord(101, "101", "测试房", RoomOperationalStatus.NOT_STARTED)
+    ]
+    repo.list_open_task_counts.return_value = ()
+    repo.list_room_stays.return_value = [
+        StayRecord(101, today - timedelta(days=1), today, 1, "百居易客户", order_id=1),
+        StayRecord(101, today, today + timedelta(days=1), 2, "百居易客户", order_id=2),
+    ]
+    async with sqlite_factory() as session:
+        now = datetime(2026, 8, 2, 2, tzinfo=UTC)
+        result = await AdminOperationsService(session, repository=repo).snapshot(
+            now, source_synced_at=now, include_attention=False,
+        )
+    assert result.rooms[0].today_arrival_count == result.rooms[0].today_departure_count == 1
+    repo.list_attention.assert_not_awaited()

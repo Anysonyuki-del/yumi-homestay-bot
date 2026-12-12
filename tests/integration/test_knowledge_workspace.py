@@ -161,6 +161,38 @@ def _token(client, path: str = "/employee/knowledge/new") -> str:
     return match.group(1)
 
 
+@pytest.mark.parametrize("field", ["category", "question_zh", "answer_zh"])
+def test_blank_chinese_cannot_be_created_or_edited(world, field) -> None:
+    """表单去空白后仍须核对必填项；失败不能新建条目或覆盖已有问答。"""
+    client = world.client()
+    for path in ("/employee/knowledge", "/employee/knowledge/1/edit"):
+        response = client.post(
+            path, data={**_QA, field: "　 ", "scope": "global", "csrf_token": _token(client)},
+            headers=_HTML,
+        )
+        assert response.status_code == 422
+        assert "不能只填空格" in response.text
+    assert len(world.entries()) == 2
+    assert getattr(world.entries()[0], field) == _QA[field]
+
+
+def test_legacy_blank_entry_can_be_disabled_but_must_be_repaired(world) -> None:
+    """历史空分类允许下线，重新启用或只修问答都不行，补全分类后可以恢复。"""
+    with sqlite3.connect(world.db_path) as db:
+        db.execute("UPDATE knowledge_entries SET category = '  ' WHERE id = 1")
+    world.run(world.service.set_enabled(1, 1, False))
+    with pytest.raises(KnowledgeFormError, match="不能只填空格"):
+        world.run(world.service.copy_to_rooms(1, 1, [2], copy_images=False))
+    with pytest.raises(KnowledgeFormError, match="不能只填空格"):
+        world.run(world.service.set_enabled(1, 1, True))
+    with pytest.raises(KnowledgeFormError, match="不能只填空格"):
+        world.run(world.service.update(1, 1, answer_zh="七点开始。"))
+    assert not world.entries()[0].is_enabled
+    world.run(world.service.update(1, 1, category="早餐"))
+    world.run(world.service.set_enabled(1, 1, True))
+    assert world.entries()[0].is_enabled
+
+
 # ---- 英文生效不变式（Spec §5.2 四条必测） ----
 
 

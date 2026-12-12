@@ -45,6 +45,7 @@ class OperationsStub:
         )
         self.upserts: list[Reservation] = []
         self.completed = False
+        self.paused: list[str] = []
         self.turnovers: list[tuple[int, date, int]] = []
 
     async def require_pending_event(self, event_key: str):
@@ -67,6 +68,10 @@ class OperationsStub:
         """记录订单对应的周转保洁任务。"""
         self.turnovers.append((property_id, service_date, order_id))
         return SimpleNamespace(id=9)
+
+    async def pause_conflicting_reminders(self, reservation_code: str) -> None:
+        """只记录需要暂停自动发送的订单。"""
+        self.paused.append(reservation_code)
 
     async def mark_event_completed(self, event) -> None:
         """记录事件已完成。"""
@@ -254,3 +259,27 @@ async def test_reconcile_also_covers_orders_that_are_still_ongoing() -> None:
     assert by_check_in.start_check_out_date is None
     assert by_check_out.start_check_out_date == date(2026, 8, 4)
     assert by_check_out.start_check_in_date is None
+
+
+@pytest.mark.parametrize("code", [None, "  ", "OTHER"])
+async def test_event_requires_exact_nonempty_reservation_code(code) -> None:
+    """无编号不能发起全量查询，唯一但错号的结果也不能写入。"""
+    ops = OperationsStub()
+    ops.event.reservation_code = code
+    hostex = HostexStub([reservation()])
+    with pytest.raises(HostexSyncConflict):
+        await HostexSyncService(hostex, ops).handle_event("event-1")
+    assert not ops.upserts and not ops.completed
+    assert len(hostex.queries) == int(code == "OTHER")
+
+
+async def test_multiple_stays_do_not_overwrite_or_block_unrelated_orders() -> None:
+    """两间住宿都跳过，正常订单继续同步，返回值不能触发全量成功心跳。"""
+    ops = OperationsStub()
+    first = reservation()
+    second = first.model_copy(update={"stay_code": "S-2", "property_id": 102})
+    hostex = HostexStub([first, second, reservation("R-OK")])
+    count = await HostexSyncService(hostex, ops).reconcile(date(2026, 8, 1), date(2026, 8, 4))
+    assert count is None
+    assert [item.reservation_code for item in ops.upserts] == ["R-OK"]
+    assert ops.paused == ["R-1"]

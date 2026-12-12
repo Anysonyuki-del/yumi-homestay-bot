@@ -4,6 +4,7 @@ import asyncio
 import json
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -14,7 +15,7 @@ from homestay_bot.integrations.deepseek_client import (
     DeepSeekGuestAssistant,
 )
 from homestay_bot.services.knowledge_evidence_policy import verify_selected_evidence
-from homestay_bot.services.knowledge_service import KnowledgeSnippet
+from homestay_bot.services.knowledge_service import KnowledgeService, KnowledgeSnippet, PropertyCard
 from tests.plan_helpers import PLAN_TODAY, plan_for
 
 HAIRDRYER = KnowledgeSnippet(
@@ -407,6 +408,54 @@ class _RoomKnowledge(_Knowledge):
             entry for entry in self.entries
             if entry.scope != "property" or entry.property_id == room
         ]
+
+
+@pytest.mark.asyncio
+async def test_turn_reuses_only_base_knowledge_and_reloads_next_turn() -> None:
+    """整句与分项复用基础数据，房间、日期及附加条件仍独立，下一轮重新读取。"""
+    first, second = "今天401房间早餐几点", "明天402房间早餐几点"
+    text = f"{first}，{second}"
+    rows = [
+        SimpleNamespace(
+            id=index, category="早餐", question_zh="早餐几点", answer_zh="七点。",
+            question_en="Breakfast?", answer_en="7 AM", keywords=[], scope="property",
+            property_id=room, valid_from=None, valid_until=until, trigger_any=trigger,
+        )
+        for index, (room, until, trigger) in enumerate([
+            (401, PLAN_TODAY, ["今天"]), (402, None, ["明天"]),
+            (402, PLAN_TODAY, None), (401, None, ["明天"]),
+        ], 1)
+    ]
+    repository = SimpleNamespace(
+        list_active=AsyncMock(return_value=rows),
+        list_room_profiles=AsyncMock(return_value=[(401, "401", ""), (402, "402", "")]),
+        get_property_card=AsyncMock(side_effect=[
+            PropertyCard(room, str(room), room_type="大床房") for room in (401, 402)
+        ] + [None, None]),
+    )
+    assistant, _ = _assistant([], KnowledgeService(repository))
+    ctx = assistant._prepare_turn(
+        language=Language.ZH, messages=[{"role": "user", "content": text}],
+        customer_context=None, request_context=deepseek_client.AssistantRequestContext(
+            property_id=401
+        ),
+        guest_history=None, plan=plan_for(
+            text, ("static_fact", first, {"target_room": "401"}),
+            ("static_fact", second, {"target_room": "402"}),
+        ),
+    )
+    turn = await assistant._load_turn_knowledge(ctx, Language.ZH, None)
+    assert repository.list_active.await_count == 1
+    assert repository.get_property_card.await_count == 2
+    assert [
+        {entry.source_id for entry in pool}
+        for pool in turn.item_knowledge.values() if pool
+    ] == [{-401, 1}, {-402, 2}]
+    repository.list_active.return_value = []
+    updated = await assistant._load_turn_knowledge(ctx, Language.ZH, None)
+    assert repository.list_active.await_count == 2
+    assert repository.get_property_card.await_count == 4
+    assert not updated.knowledge and not any(updated.item_knowledge.values())
 
 
 @pytest.mark.asyncio

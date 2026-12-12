@@ -490,6 +490,30 @@ class PropertyRoomRepository(Protocol):
         """返回启用房源的（编号, room_number, 标题）。"""
 
 
+class _TurnKnowledgeRepository:
+    """只供本轮顺序检索共享的原始条目和房卡，不缓存任何问题的筛选结果。"""
+
+    def __init__(self, repository: ActiveKnowledgeRepository) -> None:
+        """每轮独立持有，不能挂到跨请求复用的助手或原服务上。"""
+        self._repository = repository
+        self._entries: list[KnowledgeRecord] | None = None
+        self._cards: dict[int, PropertyCard | None] = {}
+
+    async def list_active(self) -> list[KnowledgeRecord]:
+        """空列表也是本轮有效的读取结果，后续每个问题仍单独做范围与触发词过滤。"""
+        if self._entries is None:
+            self._entries = await self._repository.list_active()
+        return self._entries
+
+    async def get_property_card(self, property_id: int) -> PropertyCard | None:
+        """每个明确房间只取一次原始卡片，包含没有卡片的情况。"""
+        if not isinstance(self._repository, PropertyCardRepository):
+            return None
+        if property_id not in self._cards:
+            self._cards[property_id] = await self._repository.get_property_card(property_id)
+        return self._cards[property_id]
+
+
 # 房源卡片以负的房源编号作为来源编号，与知识条目编号区分，便于审计时认出是卡片。
 PROPERTY_CARD_CATEGORY = "房源资料"
 
@@ -607,6 +631,10 @@ class KnowledgeService:
     def with_semantic(self, semantic: SemanticRankerPort | None) -> "KnowledgeService":
         """返回共用同一仓储、附加语义检索的新服务；原服务不变。"""
         return KnowledgeService(self._repository, semantic)
+
+    def for_turn(self) -> "KnowledgeService":
+        """为本轮整句和分项检索建立独立的读取范围，保留逐问语义排序。"""
+        return KnowledgeService(_TurnKnowledgeRepository(self._repository), self._semantic)
 
     async def _semantic_ranking(
         self,

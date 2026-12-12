@@ -2112,3 +2112,34 @@ async def test_customer_service_tasks_keep_eligibility_fields_owner_and_latest_f
         assert all(row["status_enum"] is BusinessTaskStatus.COMPLETED for row in rows)
         assert all(row["eligible_actions"] == frozenset({"archive", "purge"}) for row in rows)
     await engine.dispose()
+
+
+async def test_tag_retry_rechecks_links_without_clearing_other_work(sqlite_factory) -> None:
+    """旧添加重试必须按最新意图删除，且不能清掉另一笔新增标签的待同步状态。"""
+    from unittest.mock import AsyncMock
+
+    from homestay_bot.services.customer_tag_sync import CustomerTagSyncService
+
+    async with sqlite_factory() as session:
+        customer = Customer(display_name="合成客户")
+        session.add_all([
+            customer, Employee(id=1, name="管理员", wecom_userid="admin", role=EmployeeRole.ADMIN),
+            CustomerIdentity(customer=customer, provider=CustomerIdentityProvider.WECOM_CONTACT,
+                             external_id="contact", is_verified=True),
+            CustomerTag(id=1, name="甲", wecom_tag_id="a"),
+            CustomerTag(id=2, name="乙", wecom_tag_id="b"),
+        ])
+        await session.flush()
+        repo = SQLAlchemyCustomerRepository(session)
+        added, removed, _ = await repo.replace_tags(customer.id, [1], 1)
+        old = {"customer_id": customer.id, "add_tag_ids": added, "remove_tag_ids": removed}
+        api = AsyncMock()
+        service = CustomerTagSyncService(repo, api)
+        api.mark_tags.side_effect = [TimeoutError(), None]
+        with pytest.raises(TimeoutError):
+            await service.handle(old)
+        await repo.replace_tags(customer.id, [2], 1)
+        await session.commit()
+        await service.handle(old)
+        api.mark_tags.assert_awaited_with("contact", add_tag_ids=[], remove_tag_ids=["a"])
+        assert (await session.get(CustomerTagLink, (customer.id, 2))).sync_pending

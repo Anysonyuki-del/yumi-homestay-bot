@@ -27,9 +27,9 @@ class ApprovalHostexPort(Protocol):
         """返回可供员工最终选择的物理房间。"""
 
     async def list_reference_prices(
-        self, start_date: date | str, end_date: date | str
+        self, start_date: date | str, end_date: date | str, *, properties: Sequence[Any]
     ) -> Sequence[Any]:
-        """返回入住区间的渠道日历参考价。"""
+        """按本次详情读取的房源返回渠道日历参考价。"""
 
     async def list_income_methods(self) -> Sequence[Any]:
         """返回百居易账户可用的收入方式。"""
@@ -153,15 +153,17 @@ class ApprovalPageService:
         label: str,
         call: Callable[[], Awaitable[Sequence[Any]]],
         unavailable: list[str],
-    ) -> list[Any]:
-        """取一项参考数据；失败只记下这一项，不牵连其余。
+    ) -> tuple[Sequence[Any], list[dict[str, Any]]]:
+        """取一项参考数据及其视图；失败只记下这一项，不牵连其余。
 
         逐项降级而不是整体作废：三项里挂一项，其余两项仍然有用，员工也还能看
         本地审批并合法拒绝。失败原因不回显给页面——外部异常文本可能带上游地址
         或请求细节。
         """
         try:
-            return [item.model_dump(mode="json") for item in await call()]
+            # 保留本轮房源模型供价格查询复用，序列化失败仍走单项降级。
+            items = await call()
+            return items, [item.model_dump(mode="json") for item in items]
         except Exception:
             logger.warning(
                 "审批参考数据不可用 item=%s error_type=%s",
@@ -169,7 +171,7 @@ class ApprovalPageService:
                 "upstream_error",
             )
             unavailable.append(label)
-            return []
+            return [], []
 
     @staticmethod
     def _price_groups(
@@ -218,17 +220,17 @@ class ApprovalPageService:
         unavailable: list[str] = []
         needs_reference = approval.status in self._NEEDS_REFERENCE_DATA
         if needs_reference:
-            properties = await self._reference(
+            catalog, properties = await self._reference(
                 "房源字典", self._hostex.list_properties, unavailable
             )
-            prices = await self._reference(
+            _, prices = await self._reference(
                 "渠道日历参考价",
                 lambda: self._hostex.list_reference_prices(
-                    approval.check_in_date, approval.check_out_date
+                    approval.check_in_date, approval.check_out_date, properties=catalog
                 ),
                 unavailable,
             )
-            income_methods = await self._reference(
+            _, income_methods = await self._reference(
                 "收入方式", self._hostex.list_income_methods, unavailable
             )
         else:

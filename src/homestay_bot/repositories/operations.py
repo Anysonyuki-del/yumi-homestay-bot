@@ -58,6 +58,8 @@ from homestay_bot.domain.models import (
     TaskAttachment,
 )
 from homestay_bot.domain.stay_status import (
+    HOSTEX_GUEST_PLACEHOLDER,
+    StayIdentityConflict,
     is_checked_out_stay_status,
     is_excluded_stay_status,
 )
@@ -68,6 +70,7 @@ from homestay_bot.domain.task_lifecycle import (
     manual_contact_expires_at,
 )
 from homestay_bot.integrations.hostex_client import Reservation
+from homestay_bot.repositories.lifecycle_reminders import SQLAlchemyLifecycleReminderRepository
 from homestay_bot.services.knowledge_service import PropertyCard
 
 WUHAN_TIMEZONE = ZoneInfo("Asia/Shanghai")
@@ -198,10 +201,47 @@ class SQLAlchemyOperationsRepository:
         这不是错误：同步照常继续，只是不把已经处理完并清理掉的历史工作造回来。
         """
         dedupe_key = f"turnover:{property_id}:{service_date.isoformat()}"
-        lookup = select(BusinessTask).where(BusinessTask.dedupe_key == dedupe_key)
+        lookup = (
+            select(BusinessTask).where(BusinessTask.dedupe_key == dedupe_key)
+            .execution_options(populate_existing=True)
+        )
         existing = await self._session.scalar(lookup)
         if existing is not None:
-            return existing
+            # 日程往返、订单恢复或同房同日换单时复用唯一键。普通对账不锁全部任务，
+            # 只在确实需要恢复时锁内重读，保留人工终态、归档和所有执行证据。
+            if order_id is not None and existing.status is BusinessTaskStatus.EXPIRED:
+                existing = await self._session.scalar(lookup.with_for_update())
+                if existing is not None and (
+                    existing.status is BusinessTaskStatus.EXPIRED
+                    and existing.origin_kind is BusinessTaskOrigin.TURNOVER
+                    and existing.task_type is BusinessTaskType.CLEANING
+                    and existing.closure_source is TaskClosureSource.SYSTEM
+                    and existing.closure_reason_code in (
+                        TaskClosureReason.ORDER_CANCELLED, TaskClosureReason.SUPERSEDED
+                    )
+                    and existing.archived_at is None
+                    and existing.assigned_employee_id is None
+                    and existing.property_id == property_id
+                    and existing.service_date == service_date
+                    and not existing.checklist
+                    and not await self._session.scalar(
+                        select(exists().where(TaskAttachment.task_id == existing.id))
+                    )
+                ):
+                    self._session.add(AuditLog(
+                        action="business_task_reactivated", target_type="business_task",
+                        target_id=str(existing.id),
+                        details={"previous_order_id": existing.order_id, "order_id": order_id},
+                    ))
+                    existing.order_id = order_id
+                    existing.status = BusinessTaskStatus.PENDING_ASSIGNMENT
+                    existing.closed_at = None
+                    existing.closure_reason_code = None
+                    existing.closure_source = None
+                    existing.closed_by_employee_id = None
+                    await self._session.flush()
+            if existing is not None:
+                return existing
         # 永久删除会把去重依据一并删掉，只查现存任务的话，下一次同步就会把已经
         # 处理完并被清理的历史工作重新造成待分派任务。墓碑在保留期内挡住重建。
         if await self._purged_mark(dedupe_key) is not None:
@@ -1572,6 +1612,13 @@ class SQLAlchemyOperationsRepository:
             )
             if not is_excluded_stay_status(order_status):
                 return False
+        if reason is TaskClosureReason.SUPERSEDED:
+            # 扫描后订单可能已经改回原计划，此时旧扫描结果不得再关闭恢复的任务。
+            order = await self._session.get(StayOrder, task.order_id, populate_existing=True)
+            if order is None or (
+                order.property_id == task.property_id and order.check_out_date == task.service_date
+            ):
+                return False
         if reason is TaskClosureReason.WINDOW_EXPIRED:
             deadline = task.expires_at
             if deadline is None and task.task_type is BusinessTaskType.MANUAL_CONTACT:
@@ -1967,8 +2014,29 @@ class SQLAlchemyOperationsRepository:
         await self._session.flush()
         return changed
 
+    async def pause_conflicting_reminders(self, reservation_code: str) -> None:
+        """与订单更新采用相同的加锁顺序，仅撤销冲突订单的待发计划，保留住宿原值。"""
+        order_id = await self._session.scalar(
+            select(StayOrder.id).where(
+                StayOrder.hostex_reservation_code == reservation_code
+            ).with_for_update()
+        )
+        if order_id is not None:
+            await SQLAlchemyLifecycleReminderRepository(self._session).cancel_obsolete_for_order(
+                order_id, [], reason="stay_identity_conflict"
+            )
+
     async def upsert_reservation(self, reservation: Reservation) -> StayOrder:
-        """按订单编号 upsert 房间、百居易客户身份和入住订单。"""
+        """先核实住宿身份，再按订单编号更新房间、客户和住宿事实。"""
+        # 不同批次或单笔事件也可能只返回另一间住宿。任何写入前先检验原记录，
+        # 防止把已有任务和提醒悄悄移交给另一个住宿编号。
+        order = await self._session.scalar(
+            select(StayOrder).where(
+                StayOrder.hostex_reservation_code == reservation.reservation_code
+            ).with_for_update().execution_options(populate_existing=True)
+        )
+        if order is not None and order.stay_code != reservation.stay_code:
+            raise StayIdentityConflict("订单的住宿编号与已有记录不一致")
         property_profile = await self._session.get(
             PropertyProfile,
             reservation.property_id,
@@ -1988,7 +2056,7 @@ class SQLAlchemyOperationsRepository:
         )
         if identity is None:
             customer = Customer(
-                display_name=reservation.guest_name or "百居易客户"
+                display_name=(reservation.guest_name or "").strip() or HOSTEX_GUEST_PLACEHOLDER
             )
             identity = CustomerIdentity(
                 customer=customer,
@@ -1999,11 +2067,6 @@ class SQLAlchemyOperationsRepository:
             self._session.add_all([customer, identity])
             await self._session.flush()
 
-        order = await self._session.scalar(
-            select(StayOrder).where(
-                StayOrder.hostex_reservation_code == reservation.reservation_code
-            )
-        )
         if order is None:
             checkout_observed_on = None
             if is_checked_out_stay_status(reservation.status):
@@ -2022,7 +2085,6 @@ class SQLAlchemyOperationsRepository:
             )
             self._session.add(order)
         else:
-            order.stay_code = reservation.stay_code
             order.customer_id = identity.customer_id
             order.property_id = reservation.property_id
             order.check_in_date = reservation.check_in_date

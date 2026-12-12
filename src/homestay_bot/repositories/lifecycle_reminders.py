@@ -26,6 +26,7 @@ from homestay_bot.domain.models import (
 from homestay_bot.services.lifecycle_reminders import (
     ReminderSendContext,
     ReminderSendUnavailable,
+    reminder_schedule,
 )
 
 
@@ -44,8 +45,8 @@ class SQLAlchemyLifecycleReminderRepository:
         self._session = session
 
     async def require_order(self, order_id: int) -> StayOrder:
-        """按主键读取订单。"""
-        order = await self._session.get(StayOrder, order_id)
+        """重新读取订单，避免按上一次事务缓存的日期或状态调度。"""
+        order = await self._session.get(StayOrder, order_id, populate_existing=True)
         if order is None:
             raise LookupError("订单不存在")
         return order
@@ -59,32 +60,45 @@ class SQLAlchemyLifecycleReminderRepository:
         scheduled_at: datetime,
     ) -> LifecycleReminder:
         """按订单、类型和武汉本地日期幂等登记提醒。"""
-        statement = select(LifecycleReminder).where(
+        statement = select(LifecycleReminder).execution_options(populate_existing=True).where(
             LifecycleReminder.order_id == order_id,
             LifecycleReminder.reminder_type == reminder_type,
             LifecycleReminder.scheduled_local_date
             == scheduled_local_date,
         )
-        existing = await self._session.scalar(statement)
+        # 同日恢复要与迟到受理、超时和作业中断的结果串行，不能用取消前的缓存判断。
+        existing = await self._session.scalar(statement.with_for_update())
         if existing is not None:
             if existing.status is ReminderStatus.CANCELLED:
-                # 同日期订单取消后恢复时复用唯一提醒，并重新唤醒已经
-                # 结束的旧任务；平台受理或人工状态永不自动重置。
-                existing.status = ReminderStatus.SCHEDULED
-                existing.scheduled_at = scheduled_at
-                existing.failure_reason = None
-                existing.manual_followup_at = None
+                reason = existing.failure_reason or ""
+                if existing.external_message_id and not reason.startswith("wecom_fail_"):
+                    # 请求在撤销前已发出，迟到的受理凭据仍属于这条唯一计划。
+                    existing.status = ReminderStatus.PLATFORM_ACCEPTED
+                    existing.failure_reason = None
+                    await self._session.flush()
+                    return existing
                 dedupe_key = (
                     f"lifecycle:{order_id}:{reminder_type.value}:"
                     f"{scheduled_local_date.isoformat()}"
                 )
                 job = await self._session.scalar(
                     select(Job).where(Job.dedupe_key == dedupe_key)
+                    .execution_options(populate_existing=True)
                 )
-                if job is not None and job.status in {
-                    JobStatus.COMPLETED,
-                    JobStatus.FAILED,
-                }:
+                # 中断恢复会清空作业载荷。不能复用空作业，也不能重构载荷盲目重发。
+                if reason == "send_result_uncertain" or reason.startswith("wecom_fail_") or (
+                    job is not None and job.status is JobStatus.FAILED
+                ):
+                    await self.take_over_locked(
+                        existing,
+                        reason if reason.startswith("wecom_fail_") else "send_result_uncertain"
+                    )
+                    return existing
+                existing.status = ReminderStatus.SCHEDULED
+                existing.scheduled_at = scheduled_at
+                existing.failure_reason = None
+                existing.manual_followup_at = None
+                if job is not None and job.status is JobStatus.COMPLETED:
                     job.status = JobStatus.PENDING
                     job.attempts = 0
                     job.available_at = scheduled_at
@@ -114,13 +128,11 @@ class SQLAlchemyLifecycleReminderRepository:
     async def require_send_context(
         self,
         reminder_id: int,
+        *,
+        now: datetime,
     ) -> ReminderSendContext:
-        """锁定提醒，并选择订单客户最近有客人消息的已验证会话。"""
-        reminder = await self._session.scalar(
-            select(LifecycleReminder)
-            .where(LifecycleReminder.id == reminder_id)
-            .with_for_update()
-        )
+        """先复核计划，再检查客户会话，防止过期提醒误发或错误派给人工。"""
+        reminder = await self.get_for_update(reminder_id)
         if reminder is None:
             raise LookupError("提醒不存在")
         if reminder.status is not ReminderStatus.SCHEDULED:
@@ -129,8 +141,17 @@ class SQLAlchemyLifecycleReminderRepository:
                 "reminder_not_scheduled",
                 requires_manual=False,
             )
-        order = await self._session.get(StayOrder, reminder.order_id)
-        if order is None or order.customer_id is None:
+        order = await self.require_order(reminder.order_id)
+        planned = reminder_schedule(order, now).get(reminder.reminder_type)
+        if (
+            planned is None
+            or planned.date() != reminder.scheduled_local_date
+            or planned.date() != now.astimezone(planned.tzinfo).date()
+        ):
+            self._cancel(reminder, "reminder_obsolete")
+            await self._session.flush()
+            raise ReminderSendUnavailable(reminder, "reminder_obsolete", requires_manual=False)
+        if order.customer_id is None:
             raise ReminderSendUnavailable(
                 reminder,
                 "order_customer_missing",
@@ -138,6 +159,7 @@ class SQLAlchemyLifecycleReminderRepository:
         property_profile = await self._session.get(
             PropertyProfile,
             order.property_id,
+            populate_existing=True,
         )
         if property_profile is None:
             raise ReminderSendUnavailable(
@@ -150,6 +172,7 @@ class SQLAlchemyLifecycleReminderRepository:
         latest = (
             await self._session.execute(
                 select(Conversation, Message)
+                .execution_options(populate_existing=True)
                 .join(
                     Message,
                     Message.conversation_id == Conversation.id,
@@ -209,79 +232,49 @@ class SQLAlchemyLifecycleReminderRepository:
             sent_count=sent_count,
         )
 
+    def _cancel(self, reminder: LifecycleReminder, reason: str) -> None:
+        """仅由已锁定计划中提醒的调用方撤销并记审计。"""
+        reminder.status = ReminderStatus.CANCELLED
+        reminder.failure_reason = reason
+        self._session.add(
+            AuditLog(
+                actor_employee_id=None,
+                action="lifecycle_reminder_cancelled",
+                target_type="lifecycle_reminder",
+                target_id=str(reminder.id),
+                details={"reason": reason},
+            )
+        )
+
     async def cancel_for_order(self, order_id: int) -> int:
         """撤销订单全部计划中提醒，并保留已经受理的历史记录。"""
-        reminders = list(
-            (
-                await self._session.scalars(
-                    select(LifecycleReminder)
-                    .where(
-                        LifecycleReminder.order_id == order_id,
-                        LifecycleReminder.status
-                        == ReminderStatus.SCHEDULED,
-                    )
-                    .with_for_update()
-                )
-            ).all()
-        )
-        for reminder in reminders:
-            reminder.status = ReminderStatus.CANCELLED
-            reminder.failure_reason = "order_cancelled"
-            self._session.add(
-                AuditLog(
-                    actor_employee_id=None,
-                    action="lifecycle_reminder_cancelled",
-                    target_type="lifecycle_reminder",
-                    target_id=str(reminder.id),
-                    details={"reason": "order_cancelled"},
-                )
-            )
-        await self._session.flush()
-        return len(reminders)
+        return await self.cancel_obsolete_for_order(order_id, [], reason="order_cancelled")
 
     async def cancel_obsolete_for_order(
         self,
         order_id: int,
         active_keys: list[tuple[ReminderType, date]],
+        *,
+        reason: str = "order_rescheduled",
     ) -> int:
-        """撤销订单改期后日期或类型已经不再匹配的待发提醒。"""
+        """按当前计划撤销已过时的待发提醒，锁内保留其它事务先写入的终态。"""
         active = set(active_keys)
-        scheduled = list(
-            (
-                await self._session.scalars(
-                    select(LifecycleReminder)
-                    .where(
-                        LifecycleReminder.order_id == order_id,
-                        LifecycleReminder.status
-                        == ReminderStatus.SCHEDULED,
-                    )
-                    .with_for_update()
-                )
-            ).all()
+        scheduled = await self._session.scalars(
+            select(LifecycleReminder)
+            .where(
+                LifecycleReminder.order_id == order_id,
+                LifecycleReminder.status == ReminderStatus.SCHEDULED,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        obsolete = [
-            reminder
-            for reminder in scheduled
-            if (
-                reminder.reminder_type,
-                reminder.scheduled_local_date,
-            )
-            not in active
-        ]
-        for reminder in obsolete:
-            reminder.status = ReminderStatus.CANCELLED
-            reminder.failure_reason = "order_rescheduled"
-            self._session.add(
-                AuditLog(
-                    actor_employee_id=None,
-                    action="lifecycle_reminder_cancelled",
-                    target_type="lifecycle_reminder",
-                    target_id=str(reminder.id),
-                    details={"reason": "order_rescheduled"},
-                )
-            )
+        count = 0
+        for reminder in scheduled:
+            if (reminder.reminder_type, reminder.scheduled_local_date) not in active:
+                self._cancel(reminder, reason)
+                count += 1
         await self._session.flush()
-        return len(obsolete)
+        return count
 
     async def mark_platform_accepted(
         self,
@@ -289,13 +282,17 @@ class SQLAlchemyLifecycleReminderRepository:
         message_id: str,
     ) -> None:
         """记录企业微信平台受理结果，不推断客户已收到。"""
-        reminder = await self._require_for_update(reminder_id)
-        if reminder.status is not ReminderStatus.SCHEDULED:
+        reminder = await self.get_for_update(reminder_id)
+        if reminder is None or reminder.status not in {
+            ReminderStatus.SCHEDULED, ReminderStatus.CANCELLED,
+        } or reminder.external_message_id is not None:
             return
-        reminder.status = ReminderStatus.PLATFORM_ACCEPTED
+        # 只保留在途请求的真实受理证据，撤销仍然有效，恢复时据此避免第二次发送。
         reminder.external_message_id = message_id
         reminder.platform_accepted_at = datetime.now(UTC)
-        reminder.failure_reason = None
+        if reminder.status is ReminderStatus.SCHEDULED:
+            reminder.status = ReminderStatus.PLATFORM_ACCEPTED
+            reminder.failure_reason = None
         self._session.add(
             AuditLog(
                 actor_employee_id=None,
@@ -321,17 +318,18 @@ class SQLAlchemyLifecycleReminderRepository:
             ),
         )
 
-    async def mark_manual_followup(
-        self,
-        reminder_id: int,
-        reason: str,
-    ) -> None:
-        """幂等转为人工跟进，并记录不含客人内容的原因码。"""
-        reminder = await self._require_for_update(reminder_id)
-        if reminder.status is ReminderStatus.MANUAL_FOLLOWUP:
-            return
-        if reminder.status is ReminderStatus.CANCELLED:
-            return
+    async def take_over_locked(self, reminder: LifecycleReminder, reason: str) -> None:
+        """调用方已锁定并核实恢复或失败条件，同一事务幂等派单并标记转人工。"""
+        # 作业仓储也调用本入口，延迟导入运营仓储避免装配时循环依赖。
+        from homestay_bot.repositories.operations import SQLAlchemyOperationsRepository
+
+        await SQLAlchemyOperationsRepository(self._session).create_manual_contact_for_reminder(
+            reminder, reason
+        )
+        await self.mark_manual_followup(reminder, reason)
+
+    async def mark_manual_followup(self, reminder: LifecycleReminder, reason: str) -> None:
+        """由已锁定提醒并成功创建任务的调用方记录转人工状态与原因。"""
         reminder.status = ReminderStatus.MANUAL_FOLLOWUP
         reminder.failure_reason = reason[:64]
         reminder.manual_followup_at = datetime.now(UTC)
@@ -398,16 +396,16 @@ class SQLAlchemyLifecycleReminderRepository:
         await self._session.flush()
         return len(reminders)
 
-    async def _require_for_update(
-        self,
-        reminder_id: int,
-    ) -> LifecycleReminder:
-        """锁定并返回提醒。"""
-        reminder = await self._session.scalar(
-            select(LifecycleReminder)
-            .where(LifecycleReminder.id == reminder_id)
-            .with_for_update()
+    async def get_for_update(self, reminder_id: int) -> LifecycleReminder | None:
+        """行锁只保护数据库，跨网络提交后还须覆盖会话里未过期的旧对象。"""
+        return await self._session.get(
+            LifecycleReminder, reminder_id, with_for_update=True, populate_existing=True
         )
-        if reminder is None:
-            raise LookupError("提醒不存在")
-        return reminder
+
+
+async def fail_scheduled_reminder(session: AsyncSession, reminder_id: int, reason: str) -> None:
+    """在作业终态事务中接管仍待发的提醒，已结束、已删除或已受理的提醒不再派单。"""
+    repository = SQLAlchemyLifecycleReminderRepository(session)
+    reminder = await repository.get_for_update(reminder_id)
+    if reminder is not None and reminder.status is ReminderStatus.SCHEDULED:
+        await repository.take_over_locked(reminder, reason)

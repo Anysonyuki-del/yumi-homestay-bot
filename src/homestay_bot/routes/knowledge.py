@@ -180,9 +180,9 @@ def _normalized_question(question: str | None) -> str:
     return "".join((question or "").split()).casefold()
 
 
-# 入库时管理员提交的全部文本字段，逐项做凭据检测（Spec 2026-10-08 fix2 §2.6(0)(5)）。
-_REFERRAL_TEXT_FIELDS = ("category", *_QA_FIELDS)
-# 资料核实入库去空白后必须非空的字段；英文由 `_validate_active_english` 负责（手填 Spec M6）。
+# 普通知识和资料核实共用的分类及问答；资料核实另逐项做凭据检测。
+_CONTENT_FIELDS = ("category", *_QA_FIELDS)
+# 所有入口去空白后必须非空的字段；英文由 `_validate_active_english` 负责（手填 Spec M6）。
 _REQUIRED_ZH_FIELDS = ("category", "question_zh", "answer_zh")
 _REFERRAL_SUPPRESSION = timedelta(days=30)
 
@@ -600,8 +600,14 @@ class KnowledgeAdminService:
             raise KnowledgeFormError("所选房间不存在，请重新选择")
 
     @staticmethod
-    def _validate_content(fields: dict[str, Any]) -> None:
-        """写入前拒绝仍带草稿占位符的问答，候选页预填的草稿必须先核实替换。"""
+    def _validate_required_chinese(fields: dict[str, Any]) -> None:
+        """表单长度检查挡不住纯空白，复制的历史条目也要核对中文必填项。"""
+        if any(not str(fields.get(name) or "").strip() for name in _REQUIRED_ZH_FIELDS):
+            raise KnowledgeFormError("分类、中文问题和中文答案都要填写，不能只填空格")
+
+    def _validate_content(self, fields: dict[str, Any]) -> None:
+        """写入和重新生效前核对中文必填项与占位符，草稿须由管理员先核实替换。"""
+        self._validate_required_chinese(fields)
         try:
             validate_knowledge_content(
                 *(fields.get(name) for name in _QA_FIELDS)
@@ -690,9 +696,9 @@ class KnowledgeAdminService:
     async def update(self, entry_id: int, employee_id: int, **fields: Any) -> KnowledgeEntry:
         """更新允许编辑的知识字段，并记录条目级审计。"""
         entry = await self._require_entry(entry_id)
-        # 只改了部分字段时，按改后的完整问答核对，未改的字段取库里的现值。
+        # 只改了部分字段时，按改后的分类和完整问答核对，未改的字段取库里的现值。
         self._validate_content(
-            {name: fields.get(name, getattr(entry, name)) for name in _QA_FIELDS}
+            {name: fields.get(name, getattr(entry, name)) for name in _CONTENT_FIELDS}
         )
         await self._validate_scope(
             {
@@ -736,7 +742,7 @@ class KnowledgeAdminService:
         if enabled:
             # 启用等于把问答重新发给客人：占位符拦截上线前存下的历史条目也要先核实。
             # 停用不校验，含占位符的已启用条目必须能随时止损下线。
-            self._validate_content({name: getattr(entry, name) for name in _QA_FIELDS})
+            self._validate_content({name: getattr(entry, name) for name in _CONTENT_FIELDS})
             _validate_active_english(
                 is_enabled=True,
                 scope=entry.scope,
@@ -770,7 +776,7 @@ class KnowledgeAdminService:
                 "valid_until": entry.valid_until,
             }
         )
-        self._validate_content({name: getattr(entry, name) for name in _QA_FIELDS})
+        self._validate_content({name: getattr(entry, name) for name in _CONTENT_FIELDS})
         _validate_active_english(
             is_enabled=entry.is_enabled,
             scope=target_scope,
@@ -883,6 +889,10 @@ class KnowledgeAdminService:
             len(files) != len(snapshot.images) for files in copied_files
         ):
             raise ValueError("拷贝文件与目标房间、源配图数量不一致")
+        # 复制只产生停用草稿，按加锁后的值复核中文必填项，占位符仍由编辑、启用时拦截。
+        self._validate_required_chinese(
+            {name: getattr(entry, name) for name in _REQUIRED_ZH_FIELDS}
+        )
         # 同名提醒：去掉空白并忽略大小写后比较中文问题，只计数不阻止。
         source_question = _normalized_question(entry.question_zh)
         existing = (
@@ -1198,12 +1208,11 @@ class KnowledgeAdminService:
     ) -> list[ReferralListItem]:
         """列表与「管家已回复 N 条」，N 按管家消息窗口实时计算。"""
         repository = SQLAlchemyKnowledgeReferralRepository(self._session)
+        referrals = await repository.list_recent(limit=limit, offset=offset)
+        counts = await repository.servicer_counts(referrals)
         return [
-            ReferralListItem(
-                referral=referral,
-                reply_count=len(await repository.servicer_messages(referral)),
-            )
-            for referral in await repository.list_recent(limit=limit, offset=offset)
+            ReferralListItem(referral=referral, reply_count=counts.get(referral.id, 0))
+            for referral in referrals
         ]
 
     async def count_open_referrals(self) -> int:
@@ -1385,22 +1394,17 @@ class KnowledgeAdminService:
     async def _validate_referral_submission(self, fields: dict[str, Any]) -> None:
         """两条资料核实入库路径共用的提交校验，规则只写这一处（手填 Spec M6）。
 
-        表单层 `min_length=1` 接受纯空格，`_fields` 去空白后可能是空串，而占位符与英文校验
-        都不查中文是否为空（Codex R1 实测）；所以在服务边界复核去空白后的分类与中文问答。
-        随后依次做范围选择、凭据与隐私检测（分类、中英问答、每个关键词）、占位符拦截、
-        范围与房间存在性、启用知识的英文不变式。
+        在通用的中文必填、占位符与英文校验之外，还须限定范围、排查凭据与隐私。
         """
-        if any(not str(fields.get(name) or "").strip() for name in _REQUIRED_ZH_FIELDS):
-            raise KnowledgeFormError("分类、中文问题和中文答案都要填写，不能只填空格")
+        self._validate_content(fields)
         if fields.get("scope") not in {"property", "global"}:
             raise KnowledgeFormError("请选择「仅此房间」或「全店」")
-        texts = [str(fields.get(name) or "") for name in _REFERRAL_TEXT_FIELDS]
+        texts = [str(fields.get(name) or "") for name in _CONTENT_FIELDS]
         texts.extend(str(item) for item in fields.get("keywords") or [])
         if any(contains_sensitive_text(text) for text in texts):
             raise KnowledgeFormError(
                 "内容含密码、验证码、链接或客人隐私信息，请删除后再入库"
             )
-        self._validate_content(fields)
         await self._validate_scope(fields)
         _validate_active_english(
             is_enabled=True,
