@@ -1,12 +1,13 @@
 // 关于本店：民宿名、简介、到店方式与电话；有电话才提供拨号（三标签 Spec F5）。
 // 到店方式与首页快捷导航第一格同源（到店体验 Spec A2）：有坐标导航、只有地址复制、都没有问管家。
-const { fetchHome, loadPageData, discardPendingLoads } = require('../../utils/content')
-const { dialNumber } = require('../../utils/format')
+const { readStore, loadPageData, discardPendingLoads } = require('../../utils/content')
+const { dialNumber, motionClass } = require('../../utils/format')
 const { arrivalAction, openStoreMap, copyStoreAddress } = require('../../utils/store-map')
-const { openServiceChat } = require('../../utils/service-chat')
+const { openServiceChat, cancelServiceChat } = require('../../utils/service-chat')
 
 Page({
   data: {
+    motion: motionClass(),
     // ready：有门店信息；empty：后台还没填；error：加载失败可重试。
     status: 'loading',
     message: '',
@@ -18,22 +19,27 @@ Page({
   onLoad() {
     this.load()
   },
+  onHide: cancelServiceChat,
+  // 页面销毁后不再处理咨询和加载结果。
   onUnload() {
+    cancelServiceChat.call(this)
     discardPendingLoads(this)
   },
-  load() {
-    return loadPageData(this, fetchHome, (home) => ({
+  // 从首页进入时可复用尚未完成的门店请求。
+  load(fresh = false) {
+    return loadPageData(this, () => readStore(fresh), (home) => ({
       status: home.store ? 'ready' : 'empty',
       store: home.store,
       arrival: arrivalAction(home.store),
     }))
   },
+  // 明确重试时重新取址。
   retry() {
-    this.load()
+    return this.load(true)
   },
   // 问管家：直接打开微信客服 YuMi小管家，打不开时退回门店电话（直连客服 Spec K2）。
   askHost() {
-    return openServiceChat()
+    return openServiceChat(this)
   },
   // 状态块按钮只剩出错时的重试；没有门店信息时的「问管家」走 askHost，不经这里（直连客服 Spec K2）。
   onStateAction() {

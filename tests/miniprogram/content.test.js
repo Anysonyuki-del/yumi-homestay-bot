@@ -47,7 +47,8 @@ function installWx(routes = {}, { chatFails = false } = {}) {
     setClipboardData(options) { calls.push(`copy:${options.data}`); options.success() },
     // 弹框替身：记录标题、内容与确认文字；默认模拟客人点确认，modal.confirm 设为 false 模拟点关闭。
     showModal(options) { calls.push(`modal:${options.title}|${options.content}|${options.confirmText}`); options.success({ confirm: modal.confirm }) },
-    makePhoneCall(options) { calls.push(`call:${options.phoneNumber}`) },
+    // 拨号替身仅记录号码并结束调用。
+    makePhoneCall(options) { calls.push(`call:${options.phoneNumber}`); if (options.success) options.success() },
     openCustomerServiceChat(options) {
       calls.push(`chat:${options.corpId}|${options.extInfo.url}`)
       setImmediate(() => (chatFails ? options.fail({ errMsg: 'openCustomerServiceChat:fail' }) : options.success({})))
@@ -311,7 +312,9 @@ test('首页：门店失败时房间照常可开、只在门店区重试；两�
   assert.equal(page.data.homeStatus, 'ready')
   assert.equal(page.data.roomsStatus, 'empty')
   assert.equal(page.data.store.name, '山野小住')
-  assert.deepEqual(page.data.banners, [`${API_BASE_URL}/api/miniprogram/banners/3`])
+  assert.deepEqual(page.data.banners, [{
+    value: `${API_BASE_URL}/api/miniprogram/banners/3`, ariaLabel: '门店图片，第 1 张，共 1 张',
+  }])
   assert.ok(calls.includes('title:山野小住'))
 
   // 刷新时门店区失败：到店动作退回 unknown，不沿用上一次的坐标。
@@ -366,7 +369,7 @@ test('分类页：只显示该分类的问答；分类已不展示时显示 gone
   await new Promise(setImmediate)
   await new Promise(setImmediate)
   assert.equal(page.data.status, 'ready')
-  assert.deepEqual(page.data.items, [{ question: '几点入住？', answer: '下午 3 点' }])
+  assert.deepEqual(page.data.items, [{ id: 0, question: '几点入住？' }])
   assert.ok(calls.includes('title:入住&退房'))
 
   page.category = '已删除的分类'
@@ -545,7 +548,7 @@ test('首页快捷导航：第一格随门店资料变化，与关于页同源�
   const { calls } = installWx(routes)
   const page = loadPage('pages/home/index.js')
   // 首屏起就有四格，不等接口。
-  assert.deepEqual(page.data.quickNav.map((item) => item.label), ['到店导航', '入住指南', '联系管家', '关于本店'])
+  assert.deepEqual(page.data.quickNav.map((item) => item.label), ['到店方式', '入住指南', '联系管家', '关于本店'])
   await page.load()
   const tap = (key) => page.openQuickNav({ currentTarget: { dataset: { key } } })
 
@@ -793,4 +796,164 @@ test('本机装了 miniprogram_npm 时：在用组件里所有带浅色字面兜
   }
   assert.ok(needed.size >= 10)
   assert.deepEqual([...needed].filter((name) => !declared.has(name)), [])
+})
+
+// 留住微信回调，模拟重复失败、迟到确认和离页后重新发起咨询。
+test('咨询从调起到确认全程防重，切页取消后旧回调不拨号', async () => {
+  const { calls } = installWx({ '/api/miniprogram/home': HOME_WITH_STORE })
+  const page = loadPage('pages/me/about.js')
+  const chats = []
+  const dialogs = []
+  wx.openCustomerServiceChat = (options) => chats.push(options)
+  wx.showModal = (options) => dialogs.push(options)
+  const first = page.askHost()
+  page.askHost()
+  assert.equal(chats.length, 1)
+  chats[0].fail()
+  chats[0].fail()
+  await new Promise(setImmediate)
+  await new Promise(setImmediate)
+  page.askHost()
+  assert.equal(chats.length, 1)
+  assert.equal(dialogs.length, 1)
+  page.onHide()
+  await first
+  const next = page.askHost()
+  dialogs[0].success({ confirm: true })
+  chats[1].success()
+  await next
+  assert.deepEqual(calls, ['/api/miniprogram/home'])
+})
+
+// 只推进计时器，不等待真实超时，也不调起系统拨号。
+test('咨询挂起有提示、超时可重试，缺接口和抛错均可取消兜底', async (t) => {
+  // 不依赖各版本 Node 不同的 MockTimers 签名。
+  const timers = new Map()
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+    timers.set(ms, callback)
+    return ms
+  })
+  t.mock.method(globalThis, 'clearTimeout', (ms) => timers.delete(ms))
+  const { calls, modal } = installWx({ '/api/miniprogram/home': HOME_WITH_STORE })
+  const page = loadPage('pages/services/index.js')
+  let late
+  wx.openCustomerServiceChat = (options) => { late = options }
+  const first = page.askHost()
+  timers.get(300)()
+  assert.match(calls[0], /^toast:/)
+  timers.get(12000)()
+  await first
+  late.fail()
+  modal.confirm = false
+  delete wx.openCustomerServiceChat
+  await page.askHost()
+  wx.openCustomerServiceChat = () => { throw new Error('unavailable') }
+  await page.askHost()
+  assert.equal(timers.size, 0)
+  assert.equal(calls.filter((call) => call.startsWith('modal:')).length, 2)
+  assert.ok(!calls.some((call) => call.startsWith('call:')))
+})
+
+// 同时打开关于页只共享首个读取，刷新后不允许新页面加入旧请求。
+test('冷启动到店共用在途门店读取，刷新、失败释放及慢响应互不覆盖', async () => {
+  const key = '/api/miniprogram/home'
+  const routes = { [key]: { ...HOME_WITH_STORE, hold: true }, '/api/miniprogram/rooms': { fail: true } }
+  const { calls, pending } = installWx(routes)
+  const home = loadPage('pages/home/index.js')
+  const about = loadPage('pages/me/about.js')
+  const first = home.load()
+  home.openArrival()
+  const second = about.load()
+  assert.deepEqual(calls, [key, '/api/miniprogram/rooms', 'navigate:/pages/me/about'])
+  routes[key] = HOME_EMPTY
+  await home.onPullDownRefresh()
+  assert.equal(home.data.arrival, 'ask')
+  routes[key] = { fail: true }
+  await about.load()
+  assert.equal(about.data.status, 'error')
+  routes[key] = HOME_EMPTY
+  await about.load()
+  pending.shift()()
+  await Promise.all([first, second])
+  assert.equal(about.data.status, 'empty')
+  assert.equal(home.data.store, null)
+  assert.equal(calls.filter((call) => call === key).length, 4)
+})
+
+// 记录真实页面发给 setData 的各次补丁，手控渲染完成顺序以覆盖折叠测高竞争。
+test('长指南只传题目，渲染答案后再展开，切换与刷新丢弃过期回调', async (t) => {
+  const items = Array.from({ length: 200 }, (_, i) => ({ question: '问题' + i, answer: '答'.repeat(2000) }))
+  const key = '/api/miniprogram/guide'
+  const routes = { [key]: { statusCode: 200, data: { sections: [{ category: '入住', items }] } } }
+  const { calls } = installWx(routes)
+  const source = loadPage('pages/services/index.js')
+  await source.load()
+  let events
+  wx.navigateTo = (options) => { events = options.events }
+  source.openCategory({ currentTarget: { dataset: { name: '入住' } } })
+  const page = loadPage('pages/services/category.js')
+  page.getOpenerEventChannel = () => ({ emit: (name, data) => events[name](data) })
+  page.category = '入住'
+  const patches = []
+  const renders = []
+  // 模拟微信路径更新，保留回调以便打乱渲染次序。
+  page.setData = (patch, done) => {
+    patches.push(patch)
+    for (const [field, value] of Object.entries(patch)) {
+      const match = /^items\[(\d+)\]\.answer$/.exec(field)
+      if (match) page.data.items[match[1]].answer = value
+      else page.data[field] = value
+    }
+    if (done) renders.push(done)
+  }
+  await page.load()
+  assert.deepEqual(calls, [key, key])
+  const bytes = (obj) => Buffer.byteLength(JSON.stringify(obj))
+  const before = bytes({ status: 'ready', items })
+  const after = bytes(patches[0])
+  assert.equal(before, 1207318)
+  assert.ok(after < 10000)
+  page.changePanel({ detail: { value: [0] } })
+  assert.deepEqual(page.data.expanded, [])
+  assert.equal(page.data.items[0].answer, items[0].answer)
+  renders.shift()()
+  renders.shift()()
+  assert.deepEqual(page.data.expanded, [0])
+  t.diagnostic(JSON.stringify({ before, after, expand: patches.slice(1).map(bytes), requests: calls }))
+  items[1] = { question: items[0].question, answer: '同名第二条' }
+  await page.onPullDownRefresh()
+  page.changePanel({ detail: { value: [0] } })
+  page.changePanel({ detail: { value: [1] } })
+  renders.pop()()
+  renders.shift()()
+  assert.deepEqual(page.data.expanded, [1])
+  assert.equal(page.data.items[1].answer, '同名第二条')
+  page.changePanel({ detail: { value: [] } })
+  assert.equal(page.data.items[1].answer, '同名第二条')
+  routes[key] = { fail: true }
+  await page.load()
+  renders.splice(0).forEach((done) => done())
+  assert.equal(page.data.status, 'error')
+  assert.equal(source.data.categories.length, 1)
+  routes[key] = { statusCode: 200, data: { sections: [] } }
+  await page.load()
+  assert.equal(page.data.status, 'gone')
+  assert.deepEqual(page.answers, [])
+  assert.equal(source.data.status, 'empty')
+  assert.deepEqual(source.data.categories, [])
+})
+
+// 客服失败必须另取新号，旧页面失效后即使号码返回也不能打断新咨询。
+test('客服取号不共用门店请求，取号中离页不再弹框', async () => {
+  const key = '/api/miniprogram/home'
+  const { calls, pending } = installWx({ [key]: { ...HOME_WITH_STORE, hold: true } }, { chatFails: true })
+  const page = loadPage('pages/me/about.js')
+  const loading = page.load()
+  const chat = page.askHost()
+  await new Promise(setImmediate)
+  assert.equal(pending.length, 2)
+  page.onUnload()
+  pending.forEach((respond) => respond())
+  await Promise.all([loading, chat])
+  assert.ok(!calls.some((call) => call.startsWith('modal:') || call.startsWith('call:')))
 })

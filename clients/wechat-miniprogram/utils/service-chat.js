@@ -10,56 +10,77 @@ const SERVICE_URL = 'https://work.weixin.qq.com/kfid/kfc6727f14ed9ac0252'
 
 const UNAVAILABLE = '暂时无法打开客服，请稍后再试'
 
-// 连点时只处理第一次，避免读取门店电话期间叠出多个确认框。
-let fallbackPending = false
+// 微信回调可能在切页后才到。每次操作独占入口，旧操作不能释放新锁。
+let active
 
-// 读取门店公开电话；读取失败或没填都返回空串，由调用方退回原提示。
-async function storePhone() {
-  try {
-    const home = await fetchHome()
-    return (home.store && home.store.phone) || ''
-  } catch (error) {
-    return ''
-  }
+// 只取消所属页面的咨询，避免上一页卸载时影响新页面。
+function cancelServiceChat() {
+  if (active && active.page === this) active.finish()
 }
 
-// 客服打不开时的兜底（质感 Spec T1，直连客服 Spec D1）：有门店电话就确认后拨打，没有就提示稍后再试。
-// 每次都重新读取，管理员改了电话能立刻生效（/home 不缓存）。
-async function callStoreInstead() {
-  if (fallbackPending) return
-  fallbackPending = true
-  try {
-    const phone = await storePhone()
-    const number = dialNumber(phone)
-    if (!number) {
-      wx.showToast({ title: UNAVAILABLE, icon: 'none' })
-      return
-    }
-    wx.showModal({
-      title: '暂时打不开在线客服',
-      content: `拨打门店电话 ${phone}？`,
-      confirmText: '拨打',
-      success: (res) => {
-        // 客人取消拨号也会进 fail，因此失败时不提示。
-        if (res.confirm) wx.makePhoneCall({ phoneNumber: number, fail: () => {} })
-      },
-    })
-  } finally {
-    fallbackPending = false
-  }
-}
-
-// 打开客服会话；微信返回失败（如未接入、主体不一致、基础库过旧）时退回拨打门店电话。
-// 返回的 Promise 在会话打开或兜底处理完后完成，供页面与测试等待。
-function openServiceChat() {
-  return new Promise((resolve) => {
-    wx.openCustomerServiceChat({
-      extInfo: { url: SERVICE_URL },
-      corpId: CORP_ID,
-      success: () => resolve(),
-      fail: () => callStoreInstead().then(resolve),
-    })
+// 微信缺少接口或同步抛错时与异步失败同路，Promise 只采纳第一次回调。
+function invoke(method, options) {
+  return new Promise((resolve, reject) => {
+    wx[method]({ ...options, success: resolve, fail: reject })
   })
 }
 
-module.exports = { openServiceChat }
+// 必须在点击栈中直接调起客服；失败后独立取新号，等待客人确认期间仍防重。
+async function openServiceChat(page) {
+  if (active) return
+  let release
+  const cancelled = new Promise((resolve) => { release = resolve })
+  const task = {
+    page,
+    // 取消等待并使迟到的客服、网络及弹窗回调全部失效。
+    finish() {
+      if (active !== task) return
+      active = null
+      clearTimeout(hint)
+      clearTimeout(timeout)
+      release()
+    },
+  }
+  active = task
+  const hint = setTimeout(() => {
+    if (active === task) wx.showToast({ title: '正在联系管家…', icon: 'none', mask: false, duration: 1000 })
+  }, 300)
+  // 微信调起无回调或网络悬挂时允许重试，不给客人的确认操作设倒计时。
+  const timeout = setTimeout(() => {
+    if (active !== task) return
+    task.finish()
+    wx.showToast({ title: UNAVAILABLE, icon: 'none' })
+  }, 12000)
+  try {
+    try {
+      await Promise.race([invoke('openCustomerServiceChat', {
+        extInfo: { url: SERVICE_URL }, corpId: CORP_ID,
+      }), cancelled])
+      return
+    } catch (error) {
+      if (active !== task) return
+    }
+    const home = await Promise.race([fetchHome(), cancelled])
+    if (active !== task) return
+    const phone = home.store && home.store.phone
+    const number = dialNumber(phone || '')
+    if (!/\d/.test(number)) throw new Error(UNAVAILABLE)
+    clearTimeout(hint)
+    clearTimeout(timeout)
+    const result = await Promise.race([invoke('showModal', {
+      title: '暂时打不开在线客服',
+      content: `拨打门店电话 ${phone}？`,
+      confirmText: '拨打',
+    }), cancelled])
+    if (active === task && result && result.confirm === true) {
+      // 系统拨号界面取消也会触发 fail，不重复提示。
+      await Promise.race([invoke('makePhoneCall', { phoneNumber: number }).catch(() => {}), cancelled])
+    }
+  } catch (error) {
+    if (active === task) wx.showToast({ title: UNAVAILABLE, icon: 'none' })
+  } finally {
+    task.finish()
+  }
+}
+
+module.exports = { openServiceChat, cancelServiceChat }

@@ -1,10 +1,12 @@
 // 我的：微信登录与退出、联系管家、向管家查订单、关于本店（三标签 Spec F5，到店体验 Spec R4）。
 // 登录状态只经 utils/auth.js 读写；页面不接触 token，也不显示头像昵称。
 const { ensureLogin, restore, logout } = require('../../utils/auth')
-const { openServiceChat } = require('../../utils/service-chat')
+const { openServiceChat, cancelServiceChat } = require('../../utils/service-chat')
+const { motionClass } = require('../../utils/format')
 
 Page({
   data: {
+    motion: motionClass(),
     // checking：确认中；logged_out：未登录；logged_in：已登录；unknown：网络等原因暂时无法确认。
     authStatus: 'checking',
     authBusy: false,
@@ -14,8 +16,10 @@ Page({
     this.authGeneration = 0
     this.restoreLogin()
   },
-  // 离开页面时作废在途的登录操作，迟到的结果不再写回已卸载的页面。
+  onHide: cancelServiceChat,
+  // 页面销毁后不再处理咨询和登录核验结果。
   onUnload() {
+    cancelServiceChat.call(this)
     this.authGeneration += 1
   },
   // 每次登录相关操作领取新代次；结果返回时代次已变说明有更新的操作，丢弃旧结果，
@@ -71,7 +75,7 @@ Page({
   },
   // 问管家：直接打开微信客服 YuMi小管家，打不开时退回门店电话（直连客服 Spec K2）。
   askHost() {
-    return openServiceChat()
+    return openServiceChat(this)
   },
   openAbout() {
     wx.navigateTo({ url: '/pages/me/about' })

@@ -1,4 +1,5 @@
-<!-- 三个页面共用的状态块：空、出错、下架。title 必填，body 与按钮可选；按钮统一触发页面的 onStateAction，由页面按当前状态决定做什么（不用动态事件名，兼容旧基础库）。
+<!-- 各页面共用的状态块：空、出错、下架。title 必填，body 与按钮可选；普通按钮触发页面的 onStateAction，由页面按当前状态决定做什么（不用动态事件名，兼容旧基础库）。
+     help 为真时在重试旁提供次级咨询入口。
      compact 为真时用紧凑版，供嵌在页面区块里的空状态使用。
      actionContact 为真时按钮触发页面的 askHost，直接打开微信客服，不触发 onStateAction（直连客服 Spec K2）。 -->
 <template name="state">
@@ -9,6 +10,7 @@
     <view wx:if="{{actionText}}" class="state__action">
       <t-button wx:if="{{actionContact}}" theme="primary" variant="{{actionVariant || 'base'}}" shape="round" icon="{{actionIcon}}" bind:tap="askHost">{{actionText}}</t-button>
       <t-button wx:else theme="primary" variant="{{actionVariant || 'base'}}" shape="round" icon="{{actionIcon}}" bind:tap="onStateAction">{{actionText}}</t-button>
+      <t-button wx:if="{{help}}" theme="primary" variant="text" shape="round" bind:tap="askHost">问管家</t-button>
     </view>
   </view>
 </template>

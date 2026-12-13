@@ -1,4 +1,4 @@
-<view class="page">
+<view class="{{motion}} page">
   <!-- 头部用问候开头，登录状态降为一行小字（质感 Spec T6）。 -->
   <view class="account">
     <view class="account__avatar" aria-hidden="true"><t-icon name="user" size="56rpx" /></view>
@@ -8,19 +8,10 @@
       <text wx:if="{{authMessage}}" class="account__message" aria-live="polite">{{authMessage}}</text>
     </view>
   </view>
-  <!-- 登录按钮不和问候挤在一行：微信按钮自带固定宽度，同行会把问候挤成两行（预览发现）。
-       未登录、待确认时按钮放在头部下方整行；已登录时「退出登录」放到菜单之后。 -->
-  <view wx:if="{{authStatus === 'logged_out'}}" class="account__action">
-    <!-- 登录本期不解锁任何功能，用描边按钮，把视觉重心让给下方的联系管家与查订单（到店体验 Spec R4）。 -->
-    <t-button theme="primary" variant="outline" block shape="round" loading="{{authBusy}}" disabled="{{authBusy}}" bind:tap="handleLogin">微信登录</t-button>
-  </view>
-  <view wx:elif="{{authStatus === 'unknown'}}" class="account__action">
-    <t-button theme="primary" variant="outline" block shape="round" loading="{{authBusy}}" disabled="{{authBusy}}" bind:tap="restoreLogin">重新确认登录</t-button>
-  </view>
-
+  <text class="account__status">咨询无需登录，查订单由管家人工核实。</text>
   <view class="menu">
     <!-- 点击直接打开微信客服（直连客服 Spec K2）。 -->
-    <button class="contact-reset menu__row" bindtap="askHost" hover-class="menu__row--pressed" hover-stay-time="80" aria-label="联系管家">
+    <button class="contact-reset menu__row pressable" bindtap="askHost" hover-class="is-pressed" hover-start-time="30" hover-stay-time="0" aria-label="联系管家">
       <t-icon name="chat" size="44rpx" />
       <text class="menu__label">联系管家</text>
       <t-icon name="chevron-right" size="40rpx" t-class="yumi-chevron" />
@@ -28,16 +19,24 @@
     <!-- 订单咨询（到店体验 Spec R4）：原来的「我的订单 · 即将开放」只弹提示，客人还要再找客服；
          改为登录前后都一次点击问管家。自助查单另议：展示订单前必须核实归属，
          不能按微信登录或客人自报手机号自动关联（三标签 Spec D1）。 -->
-    <button class="contact-reset menu__row" bindtap="askHost" hover-class="menu__row--pressed" hover-stay-time="80" aria-label="向管家查订单">
+    <button class="contact-reset menu__row pressable" bindtap="askHost" hover-class="is-pressed" hover-start-time="30" hover-stay-time="0" aria-label="向管家查订单">
       <t-icon name="order" size="44rpx" />
       <text class="menu__label">向管家查订单</text>
       <t-icon name="chevron-right" size="40rpx" t-class="yumi-chevron" />
     </button>
-    <view class="menu__row" bindtap="openAbout" hover-class="menu__row--pressed" hover-stay-time="80" aria-role="button">
+    <view class="menu__row pressable" bindtap="openAbout" hover-class="is-pressed" hover-start-time="30" hover-stay-time="0" aria-role="button">
       <t-icon name="shop" size="44rpx" />
       <text class="menu__label">关于本店</text>
       <t-icon name="chevron-right" size="40rpx" t-class="yumi-chevron" />
     </view>
+  </view>
+
+  <!-- 登录为可选操作，不阻挡咨询。 -->
+  <view wx:if="{{authStatus === 'logged_out'}}" class="account__action">
+    <t-button theme="primary" variant="outline" block shape="round" loading="{{authBusy}}" disabled="{{authBusy}}" bind:tap="handleLogin">微信登录</t-button>
+  </view>
+  <view wx:elif="{{authStatus === 'unknown'}}" class="account__action">
+    <t-button theme="primary" variant="outline" block shape="round" loading="{{authBusy}}" disabled="{{authBusy}}" bind:tap="restoreLogin">重新确认登录</t-button>
   </view>
 
   <view wx:if="{{authStatus === 'logged_in'}}" class="logout">

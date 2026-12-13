@@ -1,13 +1,13 @@
 <import src="../../templates/state.wxml" />
 <view class="page">
   <view wx:if="{{status === 'loading'}}" aria-label="正在加载问答"><t-skeleton row-col="{{skeletonRows}}" loading /></view>
-  <template wx:elif="{{status === 'error'}}" is="state" data="{{title: '问答没有加载出来', body: message, actionText: '重试', actionVariant: 'outline'}}" />
+  <template wx:elif="{{status === 'error'}}" is="state" data="{{title: '问答没有加载出来', body: message, actionText: '重试', help: true, actionVariant: 'outline'}}" />
   <template wx:elif="{{status === 'gone'}}" is="state" data="{{title: message, body: '可以回到服务页看看其他分类。', actionText: '回到服务', actionVariant: 'outline'}}" />
   <block wx:else>
     <!-- 外层包一层 view 设 CSS 变量：TDesign 组件开了虚拟宿主，直接写在组件上的 class 不一定生效。 -->
     <view class="qa">
-      <t-collapse theme="card" expandMutex>
-        <t-collapse-panel wx:for="{{items}}" wx:key="question" header="{{item.question}}" value="{{index}}">
+      <t-collapse theme="card" expandMutex value="{{expanded}}" bind:change="changePanel">
+        <t-collapse-panel wx:for="{{items}}" wx:key="id" header="{{item.question}}" value="{{index}}">
           <text class="body-text" user-select>{{item.answer}}</text>
         </t-collapse-panel>
       </t-collapse>

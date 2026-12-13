@@ -32,8 +32,8 @@ page {
   --yumi-text-emphasis: 32rpx;
   --yumi-text-title: 40rpx;
   --yumi-text-display: 48rpx;
-  /* 可点卡片按下时的克制触感反馈。 */
-  --yumi-press-scale: 0.985;
+  /* 重试与固定底栏共用可点击高度。 */
+  --td-button-medium-height: 44px;
 
   /* TDesign 主色阶统一映射至钢琴黑曜与冷瓷灰体系：7 为主色，8 为按下，1/2 为浅底。 */
   --td-primary-color-1: #eeedf0;
@@ -274,17 +274,27 @@ page {
 .body-text { font-size: var(--yumi-text-body); line-height: 1.85; color: var(--yumi-body); white-space: pre-wrap; }
 .spec-line { font-size: var(--yumi-text-caption); line-height: 1.5; color: var(--yumi-muted); letter-spacing: 0.5rpx; }
 
-/* 可点卡片的按下态：克制缩小加轻淡，140ms 过渡。 */
-.pressable { transition: transform 140ms ease-out, opacity 140ms ease-out; }
-.pressable.is-pressed { transform: scale(var(--yumi-press-scale)); opacity: 0.88; }
+/* 原生 hover 随滚动取消，切页不等待反馈结束。 */
+.pressable { transition: opacity 120ms ease-out; }
+.pressable.is-pressed { opacity: 0.75; transition-duration: 80ms; }
+@keyframes photo-in { from { opacity: 0; } to { opacity: 1; } }
+.photo-in { animation: photo-in 200ms ease-out; }
+.reduced .pressable { transition: none; }
+.reduced .pressable.is-pressed { opacity: 1; background: var(--yumi-surface-well); }
+.reduced .room__cover, .reduced .photo-in { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .pressable { transition: none; }
+  .pressable.is-pressed { opacity: 1; background: var(--yumi-surface-well); }
+  .room .room__cover, .photo-in { animation: none; }
+}
 
-/* 加载、空、出错、下架共用的状态块：标题 + 说明 + 一个动作，居中排在首屏上半部。 */
+/* 加载、空、出错、下架共用的状态块：标题 + 说明 + 操作，居中排在首屏上半部。 */
 .state { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 140rpx 48rpx 0; }
 .state--compact { padding-top: 44rpx; }
 .state__mark { width: 72rpx; height: 4rpx; border-radius: 999rpx; background: var(--yumi-primary); margin-bottom: 36rpx; }
 .state__title { font-weight: 700; font-size: var(--yumi-text-title); line-height: 1.35; color: var(--yumi-ink); }
 .state__body { margin-top: 18rpx; font-size: var(--yumi-text-body); line-height: 1.7; color: var(--yumi-muted); max-width: 520rpx; }
-.state__action { margin-top: 48rpx; }
+.state__action { display: flex; flex-wrap: wrap; justify-content: center; gap: 12rpx; margin-top: 48rpx; }
 
 /* 「问管家」悬浮按钮：紧凑胶囊，靠右下；只在有内容时出现。 */
 .ask-host { position: fixed; right: 32rpx; bottom: calc(40rpx + env(safe-area-inset-bottom)); z-index: 10; border-radius: 999rpx; box-shadow: var(--yumi-shadow-float); }

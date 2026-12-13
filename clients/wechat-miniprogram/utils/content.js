@@ -130,6 +130,23 @@ async function fetchHome() {
   }
 }
 
+// 当前小程序只有一个门店。普通读取仅共用尚未完成的请求；刷新和重试切断旧共享，
+// 客服直接调用 fetchHome 独立取号，不参与页面间的请求合并。
+let pendingHome
+function readStore(fresh = false) {
+  if (fresh) {
+    pendingHome = null
+    return fetchHome()
+  }
+  if (!pendingHome) {
+    const request = fetchHome().finally(() => {
+      if (pendingHome === request) pendingHome = null
+    })
+    pendingHome = request
+  }
+  return pendingHome
+}
+
 // 入住指南：分类分组的问答。
 async function fetchGuide() {
   const body = await getJson('/api/miniprogram/guide')
@@ -158,7 +175,10 @@ async function loadPageData(page, fetcher, toReadyData, { statusKey = 'status', 
   const generations = page.loadGenerations
   generations[statusKey] = (generations[statusKey] || 0) + 1
   const generation = generations[statusKey]
-  page.setData({ [statusKey]: 'loading', [messageKey]: '' })
+  // 初始数据已是加载态，避免首屏重复跨层传输。
+  if (page.data[statusKey] !== 'loading' || page.data[messageKey]) {
+    page.setData({ [statusKey]: 'loading', [messageKey]: '' })
+  }
   try {
     const result = await fetcher()
     if (generation !== generations[statusKey]) return
@@ -184,6 +204,7 @@ module.exports = {
   fetchRoom,
   fetchGuide,
   fetchHome,
+  readStore,
   loadPageData,
   discardPendingLoads,
 }

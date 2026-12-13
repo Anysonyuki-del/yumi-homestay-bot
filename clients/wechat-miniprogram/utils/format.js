@@ -42,4 +42,10 @@ function dialNumber(phone) {
   return String(phone || '').replace(/[^\d+]/g, '')
 }
 
-module.exports = { specLine, categoryIcon, serviceCards, dialNumber }
+// 微信未提供性能等级时沿用系统动效偏好；低端设备直接给按压底色。
+function motionClass() {
+  const level = wx.getDeviceInfo && wx.getDeviceInfo().benchmarkLevel
+  return level > 0 && level <= 10 ? 'reduced' : ''
+}
+
+module.exports = { motionClass, specLine, categoryIcon, serviceCards, dialNumber }
