@@ -6,6 +6,13 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from homestay_bot.domain.enums import Language
+from homestay_bot.services.answer_policy import (
+    MONEY_CLAIM_PATTERN,
+    account_reply,
+    asks_account_amount,
+    asks_room_price,
+    is_transaction_sensitive,
+)
 
 
 class ReplyEvidence(BaseModel):
@@ -56,21 +63,40 @@ def prepare_planned_reply(
     high_risk: bool = False,
 ) -> str:
     """已取证事实只排版；其他正文仍经承诺过滤，供会话、调试和评估共用。"""
-    from homestay_bot.services.guest_reply_policy import layout_guest_reply, prepare_guest_reply
+    from homestay_bot.services.guest_reply_policy import (
+        layout_guest_reply,
+        prepare_guest_reply,
+        unconfirmed_fallback,
+    )
 
+    # 模型正文及公开来源都不是支付凭据；多问只替换账务项，保留独立取证项。
+    account = asks_account_amount(question)
     if not parts:
+        if account and not asks_room_price(question):
+            fallback = account_reply(language)
+        elif is_transaction_sensitive(question) and MONEY_CLAIM_PATTERN.search(fallback):
+            fallback = account_reply(language) if account else unconfirmed_fallback(language)
         return prepare_guest_reply(
             fallback, language=language, requires_human=high_risk,
             high_risk=high_risk, question=question,
         )
-    rendered = [
-        layout_guest_reply(part.text, language)
-        # 搜索证明外部事实，不证明管家已行动；公开生成文本仍过滤执行承诺。
-        if part.status == "grounded" and part.evidence
-        and all(e.source_kind != "public" for e in part.evidence)
-        else prepare_guest_reply(part.text, language=language, requires_human=False)
-        for part in parts
-    ]
+    rendered = []
+    for part in parts:
+        # 搜索证明外部事实，不证明管家已行动或发生收付款。
+        grounded = part.status == "grounded" and bool(part.evidence) and all(
+            e.source_kind != "public" for e in part.evidence
+        )
+        if asks_account_amount(part.question) or (
+            account and (asks_account_amount(part.text)
+                         or (not grounded and MONEY_CLAIM_PATTERN.search(part.text)))
+        ):
+            rendered.append(account_reply(language))
+        elif grounded:
+            rendered.append(layout_guest_reply(part.text, language))
+        else:
+            rendered.append(prepare_guest_reply(part.text, language=language, requires_human=False))
+    if account and not high_risk and account_reply(language) not in rendered:
+        rendered.append(account_reply(language))
     if high_risk:
         rendered.append(prepare_guest_reply(
             "", language=language, requires_human=True, high_risk=True,

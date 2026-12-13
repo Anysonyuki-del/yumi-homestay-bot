@@ -19,6 +19,7 @@ from homestay_bot.services.guest_reply_policy import (
     remove_ungrounded_property_claims,
     sanitize_guest_reply,
 )
+from homestay_bot.services.message_service import model_message_content
 
 _SOURCE_OR_URL_PATTERN = re.compile(
     r"https?://\S+|www\.\S+|查询日期\s*[:：].*|参考来源\s*[:：].*|"
@@ -294,7 +295,7 @@ class GuestDeliveryRewriteJobService:
             await self._before_model()
             try:
                 reply = await self._rewriter.rewrite(
-                    guest_question=context.source_guest.content or "",
+                    guest_question=model_message_content(context.source_guest),
                     blocked_reply=context.failed_bot.content or "",
                     language=context.conversation.language,
                 )
@@ -303,7 +304,7 @@ class GuestDeliveryRewriteJobService:
                 fallback_reason = str(error)
         if fallback_used:
             reply = _deterministic_fact_fallback(
-                context.source_guest.content or "",
+                model_message_content(context.source_guest),
                 context.failed_bot.content or "",
                 context.conversation.language,
             )

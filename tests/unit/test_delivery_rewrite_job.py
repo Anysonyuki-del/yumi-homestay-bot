@@ -86,6 +86,7 @@ class RewriterStub:
     async def rewrite(self, **kwargs) -> str:
         """记录一次调用并返回结果。"""
         self.calls += 1
+        self.question = kwargs["guest_question"]
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
@@ -110,9 +111,13 @@ class OutboxStub:
 
 
 @pytest.mark.asyncio
-async def test_rewrite_job_sends_full_reorganized_reply_once() -> None:
-    """有效模型改写应完整发送一次，并关联原失败回复。"""
+@pytest.mark.parametrize("verification", [False, True])
+async def test_rewrite_job_sends_full_reorganized_reply_once(verification) -> None:
+    """有效模型改写应完整发送一次，核验原文不可随失败回执送入模型。"""
     context = rewrite_context()
+    if verification:
+        context.source_guest.message_metadata = {"verification_task_id": 7}
+        context.source_guest.content = "张三 1234"
     repository = RepositoryStub(context)
     rewriter = RewriterStub(
         "武汉8月22日有阵雨，气温25～31℃，午后降雨概率70%。出门记得带伞。"
@@ -133,6 +138,7 @@ async def test_rewrite_job_sends_full_reorganized_reply_once() -> None:
     assert rewriter.calls == 1
     assert len(outbox.guest_sends) == 1
     args, kwargs = outbox.guest_sends[0]
+    assert rewriter.question == ("[核对信息已转交管家]" if verification else "明天天气")
     assert args[2].startswith("武汉8月22日有阵雨")
     assert kwargs == {
         "delivery_retry_count": 1,

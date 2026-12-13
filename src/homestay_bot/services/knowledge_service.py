@@ -455,6 +455,20 @@ class KnowledgeRecord(Protocol):
     valid_until: date | None
 
 
+def applicable_knowledge(
+    entry: KnowledgeRecord, property_id: int | None, start: date, end: date,
+) -> bool:
+    """普通检索和紧急答复共用审核范围及日期交集，未知住宿不能使用专属条目。"""
+    return (
+        getattr(entry, "scope", "unreviewed") in {"global", "public", "property"}
+        and (entry.scope != "property" or (
+            property_id is not None and entry.property_id == property_id
+        ))
+        and (entry.valid_from is None or entry.valid_from <= end)
+        and (entry.valid_until is None or entry.valid_until >= start)
+    )
+
+
 class ActiveKnowledgeRepository(Protocol):
     """定义只读取已启用知识的仓储接口。"""
 
@@ -770,13 +784,7 @@ class KnowledgeService:
         entries = [
             entry
             for entry in await self._repository.list_active()
-            if getattr(entry, "scope", "unreviewed") in {"global", "public", "property"}
-            and (
-                entry.scope != "property"
-                or (property_id is not None and entry.property_id == property_id)
-            )
-            and (entry.valid_from is None or entry.valid_from <= end)
-            and (entry.valid_until is None or entry.valid_until >= start)
+            if applicable_knowledge(entry, property_id, start, end)
         ]
         # Spec F5：附加条件词与排除词由员工在后台配置，改了不用发版。
         normalized_trigger = normalize_text(query if trigger_text is None else trigger_text)

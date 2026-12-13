@@ -1,10 +1,13 @@
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from homestay_bot.domain.enums import Language
 from homestay_bot.services.guest_reply_policy import prepare_guest_reply
+from homestay_bot.services.knowledge_service import applicable_knowledge
 
 
 @dataclass(frozen=True)
@@ -69,9 +72,9 @@ _ACKNOWLEDGEMENT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 EMERGENCY_KNOWLEDGE_CATEGORY = "紧急处置"
-_ZH_FOLLOW_UP_HANDOFF = "值班管家已收到通知，正在处理，请保持联系方式畅通。"
+_ZH_FOLLOW_UP_HANDOFF = "请保持联系方式畅通，方便值班管家联系您。"
 _EN_FOLLOW_UP_HANDOFF = (
-    "Our on-duty host has been notified and is handling it. Please keep your phone available."
+    "Please keep your phone available for the on-duty host."
 )
 
 
@@ -80,22 +83,30 @@ def is_emergency_follow_up(text: str) -> bool:
     return bool(_FOLLOW_UP_PATTERN.search(text) or _ACKNOWLEDGEMENT_PATTERN.match(text))
 
 
-def emergency_follow_up_reply(category: str, language: Language, entries: Any) -> str:
+def emergency_follow_up_reply(
+    category: str, language: Language, entries: Any, *, property_id: int | None = None,
+) -> str:
     """返回紧急情况后续的固定处置答复：优先审核知识，缺失时回退为该类别安全提示。
 
     审核知识取类别为「紧急处置」、关键词含危险类别代码（fire、gas 等）的已启用条目，
     原样使用，本店专属的位置信息由管家维护在知识里。会话服务与回归工具共用本函数。
     """
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    specific: set[str] = set()
+    general: set[str] = set()
     for entry in entries or []:
+        if not applicable_knowledge(entry, property_id, today, today):
+            continue
         keywords = {str(item).strip().lower() for item in (getattr(entry, "keywords", None) or [])}
         if getattr(entry, "category", "") == EMERGENCY_KNOWLEDGE_CATEGORY and category in keywords:
             answer = str(
                 getattr(entry, "answer_en" if language is Language.EN else "answer_zh", "") or ""
             ).strip()
             if answer:
-                break
-    else:
-        answer = ""
+                (specific if entry.scope == "property" else general).add(answer)
+    # 房源专属优先，同级冲突时不按录入顺序挑选处置步骤。
+    answers = specific or general
+    answer = next(iter(answers)) if len(answers) == 1 else ""
     if not answer:
         table = _EN_SAFETY_TEXTS if language is Language.EN else _ZH_SAFETY_TEXTS
         answer = table.get(

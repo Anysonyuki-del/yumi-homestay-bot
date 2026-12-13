@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -18,7 +18,12 @@ from homestay_bot.services.message_service import (
 )
 
 
-@pytest.mark.parametrize("details", ["1234 合成客人", "预订人合成客人，手机号后四位1234"])
+@pytest.mark.parametrize("details", [
+    "1234 合成客人", "预订人合成客人，手机号后四位1234", "1234\n张三", "张三\n1234",
+    "订单号ABC12345", "姓名李四\n尾号5678", "尾号1234\n姓名张三",
+    "张三，尾号1234", "尾号1234 张三", "1234\n仇小雨", "司马相如\n1234",
+    "合成客人\n1234", "1234\nJane Doe", "手机号后四位1234\n仇小雨",
+])
 @pytest.mark.asyncio
 async def test_verification_is_retained_but_isolated_from_model_and_next_batch(details):
     """资料仅在核对任务明文显示；直接上下文、摘要和后续合并均不能泄漏。"""
@@ -42,21 +47,37 @@ async def test_verification_is_retained_but_isolated_from_model_and_next_batch(d
                 """构造隔离客人的合成输入。"""
                 return IncomingMessage(key, "test", "test", MessageOrigin.GUEST, "text", text, now)
 
-            for key, text in [("request", "请帮我改期"), ("details", details)]:
+            parts = details.splitlines()
+            inputs = [("request", "请帮我改期")]
+            if len(parts) == 2:
+                inputs.append(("first", parts[0]))
+            for key, text in [*inputs, ("details", parts[-1])]:
                 event = incoming(key, text)
                 await messages.record_incoming(1, event)
                 result = await verification.handle(conversation, event)
                 assert result
+                if key == "first":
+                    pending = await session.get(BusinessTask, result[0])
+                    assert pending.verification_data["status"] == "awaiting"
+                    for normal in (
+                        "停车怎么走", "好的", "早餐几点", "确认", "转人工", "灯不亮了",
+                        "谢谢", "有房吗", "怎么走", "明天", "不用了", "查到了吗", "请问",
+                        "订单号多少", "早餐1234", "需要帮忙", "房价", "Can You", "Thank You",
+                        "你好", "姓名怎么填", "尾号", "请稍等",
+                    ):
+                        other = incoming("other", normal)
+                        assert await verification.handle(conversation, other) is None
             task = await session.get(BusinessTask, result[0])
             assert task.verification_data["value"] == details
             rows = await SQLAlchemyMessageRepository(session).list_recent(1, 10)
             detail = next(row for row in rows if row.external_message_id == "details")
-            assert detail.content == details
+            assert task.verification_data["status"] == "provided"
+            assert detail.content == parts[-1]
             assert model_message_content(detail) == "[核对信息已转交管家]"
             context = await messages.build_context(1, limit=10)
-            assert "1234" not in str(context)
-            sources = ContextRetentionService._sources([detail])
-            assert "1234" not in str(sources)
+            assert all(part not in str(context) for part in parts)
+            sources = ContextRetentionService._sources(rows)
+            assert all(part not in str(sources) for part in parts)
             await messages.record_incoming(1, incoming("next", "早餐有什么规定"))
             batch = await messages.build_guest_batch(1, "next")
             assert batch.content == "早餐有什么规定"
@@ -125,21 +146,33 @@ async def test_refund_verification_never_downgrades_handoff_and_masks_inline_det
             messages = MessageService(SQLAlchemyMessageRepository(session))
             audits = SQLAlchemyOperationsRepository(session)
             sender = WeComStub()
+            verification = GuestVerificationService(session)
+            for public in (
+                "我的房间怎么走", "我住的地方有停车场吗", "What time is check-in?",
+                "可以开发票吗", "一般开票政策", "几点办理入住",
+            ):
+                event = IncomingMessage(
+                    "public", "test", "test", MessageOrigin.GUEST, "text", public, datetime.now(UTC)
+                )
+                assert await verification.handle(conversation, event) is None
+            assistant = AssistantStub()
             service = ConversationService(
                 conversations=SQLAlchemyConversationRepository(session),
                 messages=messages,
-                assistant=AssistantStub(),
+                assistant=assistant,
                 emergency_service=EmergencyService(),
                 wecom=sender,
                 agent_id=1,
                 duty_employee_userids=["synthetic"],
-                verification=GuestVerificationService(session),
+                verification=verification,
                 audit_events=audits,
                 complaint_service=ComplaintService(),
             )
             for key, text in [
                 ("refund", "我要退款"),
-                ("details", "预订人合成客人，手机号后四位1234"),
+                ("digits", "1234"),
+                ("name", "仇小雨"),
+                ("manual", "转人工"),
             ]:
                 await service.handle_message(
                     IncomingMessage(
@@ -154,8 +187,20 @@ async def test_refund_verification_never_downgrades_handoff_and_masks_inline_det
                 )
                 await session.commit()
             assert await audits.latest_handoff_reason(1) == "complaint:refund"
+            assert not await audits.release_conversation(
+                1, now=datetime.now(UTC) + timedelta(minutes=6), automatic=True
+            )
             assert "1234" not in str(sender.internal_messages)
             assert "1234" not in str(await messages.build_context(1, limit=10))
+            assert assistant.plan_calls == assistant.calls == 0
+            await service.handle_message(IncomingMessage(
+                "ordinary", "test", "test", MessageOrigin.GUEST, "text", "早餐几点",
+                datetime.now(UTC),
+            ))
+            assert assistant.calls == 1
+            for private in ("仇小雨", "1234"):
+                assert private not in str(assistant.last_kwargs)
+                assert private not in str(sender.internal_messages)
             # 另一次订单核对可在首条申请中携带资料。
             event = IncomingMessage(
                 "inline",

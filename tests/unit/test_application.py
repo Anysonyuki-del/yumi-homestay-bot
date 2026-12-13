@@ -1872,7 +1872,7 @@ async def test_release_notice_uses_handoff_identity_and_no_reply_line(monkeypatc
         def __init__(self, _session) -> None:
             """忽略会话。"""
 
-        async def latest_handoff_reason(self, conversation_id: int) -> str:
+        async def last_handoff_reason(self, conversation_id: int) -> str:
             """固定为讲价。"""
             return "price"
 

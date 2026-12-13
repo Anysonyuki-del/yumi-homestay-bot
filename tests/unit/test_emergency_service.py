@@ -209,6 +209,8 @@ class _Entry:
 
     def __init__(self, category: str, keywords: list[str], zh: str, en: str) -> None:
         """保存字段。"""
+        self.scope = "global"
+        self.valid_from = self.valid_until = None
         self.category = category
         self.keywords = keywords
         self.answer_zh = zh

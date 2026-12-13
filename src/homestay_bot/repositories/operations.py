@@ -1812,7 +1812,8 @@ class SQLAlchemyOperationsRepository:
             return
         previous = await self._latest_handoff(conversation_id)
         previous_reason = (
-            previous.details.get("reason") if previous is not None
+            previous.details.get("reason") if conversation.mode is ConversationMode.HUMAN_ACTIVE
+            and previous is not None
             and isinstance(previous.details, dict) else None
         )
         conversation.mode = ConversationMode.HUMAN_ACTIVE
@@ -1826,20 +1827,30 @@ class SQLAlchemyOperationsRepository:
         await self._session.flush()
 
     async def latest_handoff_reason(self, conversation_id: int) -> str | None:
-        """读取本会话最近一次接管审计的原因代码，不读取聊天正文。"""
-        details = await self._session.scalar(
-            select(AuditLog.details)
+        """交还事件截断前一个人工周期的保护原因。"""
+        event = await self._session.scalar(
+            select(AuditLog)
             .where(
-                AuditLog.action == "conversation_handoff",
+                AuditLog.action.in_(("conversation_handoff", "conversation_release")),
                 AuditLog.target_type == "conversation",
                 AuditLog.target_id == str(conversation_id),
             )
             .order_by(AuditLog.id.desc())
             .limit(1)
         )
-        if not isinstance(details, dict):
+        if event is None or event.action == "conversation_release":
             return None
-        reason = details.get("reason")
+        reason = event.details.get("reason") if isinstance(event.details, dict) else None
+        return str(reason) if reason else None
+
+    async def last_handoff_reason(self, conversation_id: int) -> str | None:
+        """读取最近一次接管记录的原因（不因交还截断），供自动交还后通知引用。"""
+        handoff = await self._latest_handoff(conversation_id)
+        reason = (
+            handoff.details.get("reason")
+            if handoff is not None and isinstance(handoff.details, dict)
+            else None
+        )
         return str(reason) if reason else None
 
     async def record_handoff(

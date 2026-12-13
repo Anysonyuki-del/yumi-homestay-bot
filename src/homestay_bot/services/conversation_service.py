@@ -48,6 +48,7 @@ from homestay_bot.services.answer_policy import (
     TASK_REGISTERED_REPLY_ZH,
     TaskResolution,
     agitated_cleared_by_plan,
+    bare_confirmation,
     facility_fault_exclusion,
     has_facility_fault_signal,
     is_booking_action_request,
@@ -789,10 +790,22 @@ class ConversationService:
     _EMPLOYEE_NOTIFICATION_MAX_BYTES = 2048
 
     _handoff_pattern = re.compile(
-        r"人工客服|转人工|找人工|工作人员接待|"
-        r"human agent|live agent|staff member",
+        r"人\s*工\s*客\s*服|转\s*人\s*工|找\s*人\s*工|工作人员接待|"
+        r"human\s+agent|live\s+agent|staff\s+member",
         re.IGNORECASE,
     )
+
+    @classmethod
+    def requests_handoff(cls, text: str) -> bool:
+        """否定只约束紧跟的接管动作，不跨分句取消后续请求。"""
+        for match in cls._handoff_pattern.finditer(text):
+            if not re.search(
+                r"(?:不用|不要|不需要|无需|别|不想|不必|no|don't|do not)"
+                r"\s*(?:再|帮我|给我|找|联系|转接|转|need a|want a)?\s*$",
+                text[:match.start()], re.I,
+            ):
+                return True
+        return False
 
     @staticmethod
     def _employee_notification_label(
@@ -939,7 +952,7 @@ class ConversationService:
             await self._escalate_emergency(conversation, message, emergency)
             return
 
-        if self._verification is not None:
+        if self._verification is not None and message.msgtype == "text":
             verification = await self._verification.handle(conversation, message)
             if verification is not None:
                 self._notification_task_id, reply = verification
@@ -1004,7 +1017,7 @@ class ConversationService:
             )
             return
 
-        if message.msgtype != "text" or self._handoff_pattern.search(message.content):
+        if message.msgtype != "text" or self.requests_handoff(message.content):
             await self._escalate_regular(conversation, message)
             return
         if self._defer_model and self._jobs is not None:
@@ -1125,7 +1138,9 @@ class ConversationService:
                 "人工接待会话收到新的高风险消息",
             )
             return True
-        if any(self._handoff_pattern.search(value) for value in rule_contents):
+        if await self._answer_emergency_follow_up(conversation, merged_message):
+            return True
+        if self.requests_handoff(merged_message.content):
             await self._escalate_regular(conversation, merged_message)
             return True
         if not is_homestay_related(merged_message.content):
@@ -1223,7 +1238,20 @@ class ConversationService:
             if self._emergency_knowledge is not None
             else []
         )
-        reply = emergency_follow_up_reply(category, conversation.language, entries)
+        # 沿用本轮已确认住宿或唯一有效订单，不能从客人自报房号推断。
+        stay = None
+        if isinstance(self._conversations, StayConfirmationPort):
+            stay = await self._conversations.get_confirmed_stay(
+                conversation.id, today=datetime.now(ZoneInfo("Asia/Shanghai")).date(), lock=False
+            )
+        if not stay and self._customer_context is not None and conversation.customer_id:
+            context = await self._customer_context.load_model_context(
+                conversation.customer_id, query=message.content,
+            )
+            stay = self._resolve_stay_from_order(context, None)
+        reply = emergency_follow_up_reply(
+            category, conversation.language, entries, property_id=(stay or {}).get("property_id")
+        )
         # 固定文本已经过审核或写死在代码里，不再经过按句筛选的出口，以免处置步骤被删。
         await self._send_prepared_guest_reply(conversation, reply, stale_exempt=True)
         await self._notify_employee(
@@ -1793,6 +1821,12 @@ class ConversationService:
                 timing.outcome = "emergency"
                 return
             failure_resolution = resolve_task_request(failed_plan_outcome, message.content)
+            if failure_resolution.ask_confirm and bare_confirmation(message.content):
+                await self._send_prepared_guest_reply(
+                    conversation, TASK_CONFIRM_REPLY_EN if conversation.language is Language.EN
+                    else TASK_CONFIRM_REPLY_ZH,
+                )
+                return
             if (
                 resolve_handoff_reason(message.content, failed_plan_outcome) is None
                 and self._is_facility_issue(message.content, None)
@@ -1904,7 +1938,8 @@ class ConversationService:
                 and (
                     (model_context is not None and model_context.active_orders)
                     or re.search(
-                        r"我的房间|我住的|办理入住|入住确认|my room|my stay", message.content, re.I
+                        r"我的房间号|我住的是|^办理入住$|入住确认|my room number|confirm my stay",
+                        message.content, re.I,
                     )
                 )
             ):
@@ -1940,9 +1975,13 @@ class ConversationService:
             )
             return
         # 先登记请求和通知，再根据实际结果组织收尾，模型不能生成成功承诺。
-        action_reply = await self._record_task_suggestion(
-            conversation, message, decision, plan_outcome=plan
-        )
+        # 有真实住宿确认对象时仅反馈核对结果，不附加服务请求追问。
+        if confirmation_reply and bare_confirmation(message.content):
+            action_reply = ""
+        else:
+            action_reply = await self._record_task_suggestion(
+                conversation, message, decision, plan_outcome=plan
+            )
         high_risk = bool(local_handoff_reason or decision.handoff_reason)
         handoff_reason = local_handoff_reason or decision.handoff_reason
         if handoff_reason:
@@ -1966,6 +2005,9 @@ class ConversationService:
             if reply_parts or not referral_lines
             else ""
         )
+        if action_reply and bare_confirmation(message.content) and not high_risk:
+            # 无对象时只问清需求，不能同时发出模型猜测的登记结果。
+            prepared_reply = ""
         if action_reply and prepared_reply.strip() == unconfirmed_fallback(conversation.language):
             # 模型正文全是执行承诺、被出口过滤成中性兜底时，本轮回复就是实际动作结果，
             # 不在登记结果前加「这项信息暂时无法确认」（修复 Spec §2.4，SR-毛巾）。
@@ -2455,12 +2497,26 @@ class ConversationService:
         checker = getattr(self._audit_events, "native_session_active", None)
         return bool(checker is not None and await checker(conversation.id))
 
+    async def _protected_reason(self, conversation: Conversation) -> str:
+        """只在当前人工周期保留巡检豁免，员工交还后重新开始。"""
+        if conversation.mode is ConversationMode.HUMAN_ACTIVE and self._audit_events:
+            reason = await self._audit_events.latest_handoff_reason(conversation.id) or ""
+            if reason.startswith(("emergency:", "complaint:")) or reason in {
+                "refund", "complaint", "agitated",
+            }:
+                return reason
+        return ""
+
     async def _switch_to_human(
         self,
         conversation: Conversation,
         reason: str,
     ) -> None:
         """保存人工模式，并记录不含聊天正文的接管审计。"""
+        protected = await self._protected_reason(conversation)
+        # 后续媒体或催促仍发员工卡，但不能覆盖紧急类别或解除客诉保护。
+        if protected and not reason.startswith("emergency:"):
+            reason = protected
         conversation.mode = ConversationMode.HUMAN_ACTIVE
         await self._conversations.save(conversation)
         if self._audit_events is not None:
@@ -2798,6 +2854,7 @@ class ConversationService:
         footer = (
             f"{IDLE_RELEASE_MINUTES} 分钟内会话里没有管家回复，将交还机器人继续接待。"
             if conversation.mode is ConversationMode.HUMAN_ACTIVE
+            and not await self._protected_reason(conversation)
             else ""
         )
         base = self._approval_base_url.rstrip("/")

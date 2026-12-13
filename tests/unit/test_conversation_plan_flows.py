@@ -92,7 +92,8 @@ async def test_unplanned_service_request_only_asks_to_confirm() -> None:
     """规划失败而词面命中服务申请（D13）：不建任务、不通知管家，回固定确认话术。"""
     tasks, wecom, _ = await _guest_turn("请补两瓶矿泉水", AssistantStub())
     assert tasks.calls == []
-    assert "确认后我马上登记" in wecom.guest_messages[-1]
+    assert "需要安排的服务" in wecom.guest_messages[-1]
+    assert "马上登记" not in wecom.guest_messages[-1]
     assert wecom.internal_messages == []
 
 
@@ -612,3 +613,48 @@ def test_plan_hazard_keeps_both_dedupe_conditions():
     quiet = "插座一直滋滋响还发烫"
     assert ConversationService._plan_hazard(quiet, plan_for(quiet, (
         "facility_fault", quiet, {"risk": "possible_hazard"})), emergency) == ("possible", None)
+
+
+@pytest.mark.asyncio
+async def test_failed_fault_confirmation_requires_a_specific_request():
+    """连续失败无有效待办时请客人重述，计划恢复后只登记一次。"""
+    tasks = BusinessTaskStub()
+    assistant = FailingAssistantStub()
+    service, _, _, wecom = build_service(
+        assistant=assistant, customer_profiles=CustomerProfileStub(), business_tasks=tasks
+    )
+    await service.handle_message(incoming(content="灯不亮了", msgid="fault"))
+    await service.handle_message(incoming(content="确认", msgid="confirm"))
+    assert not tasks.calls and "具体问题" in wecom.guest_messages[-1]
+    assert "马上登记" not in str(wecom.guest_messages)
+    assistant.plan = "facility_fault"
+    await service.handle_message(incoming(content="请修一下，灯不亮了", msgid="repair"))
+    assert len(tasks.calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text,manual", [
+    ("不用转人工，停车场怎么走", False), ("不用查了，转人工", True),
+    ("不用帮我转人工，停车场怎么走", False), ("不用\n转人工，停车场怎么走", False),
+])
+async def test_handoff_negation_is_local(text, manual):
+    """否定只约束当前动作，其他分句的明确接管请求仍生效。"""
+    service, conversations, assistant, _ = build_service()
+    await service.handle_message(incoming(content=text))
+    assert (conversations.conversation.mode is ConversationMode.HUMAN_ACTIVE) is manual
+    assert assistant.calls == int(not manual)
+
+
+@pytest.mark.asyncio
+async def test_staff_flag_is_not_a_handoff_receipt():
+    """待人工核实不会登记通知，模型不能冒称管家已读或承诺回访。"""
+    decision = AssistantDecision(
+        reply_text="工作人员稍后会为您核实。管家已读，正在处理。",
+        language=Language.ZH, intent="other", confidence=0.9, staff_confirmation_required=True,
+    )
+    tasks, wecom, conversations = await _guest_turn(
+        "这项能核实吗", AssistantStub(decision=decision)
+    )
+    assert not tasks.calls and not wecom.internal_messages
+    assert conversations.conversation.mode is ConversationMode.BOT_ACTIVE
+    assert not any(word in wecom.guest_messages[-1] for word in ("稍后", "已读", "正在处理"))

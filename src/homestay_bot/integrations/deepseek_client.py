@@ -27,6 +27,9 @@ from homestay_bot.integrations.tourism import (
 from homestay_bot.services.answer_policy import (
     INTERNAL_SYSTEM_REPLY_EN,
     INTERNAL_SYSTEM_REPLY_ZH,
+    MONEY_CLAIM_PATTERN,
+    account_reply,
+    asks_account_amount,
     asks_room_price,
     asks_stay_availability,
     facility_fault_exclusion,
@@ -85,7 +88,7 @@ from homestay_bot.services.knowledge_evidence_policy import (
     EvidencePlan,
     already_clarified,
     build_evidence_plan,
-    carry_followup_topic,
+    resolve_followup_topic,
     segment_date_label,
     split_segment_label,
     verify_selected_evidence,
@@ -253,11 +256,6 @@ _DISTANCE_DESTINATION_PATTERNS = (
 )
 _PLACE_FILLER_WORDS = frozenset({"the", "and", "our", "your", "homestay", "from", "near"})
 # 标题或分类在讲价格、费用的条目；问实时房价房态时，与所问主题无关的这类条目不交给模型。
-# 金额断言：房价类问题里出现具体金额时，必须有实时工具结果支撑。
-_MONEY_CLAIM_PATTERN = re.compile(
-    r"\d+(?:\.\d+)?\s*(?:元|块|yuan|rmb|cny)|[¥$]\s*\d",
-    re.IGNORECASE,
-)
 _PRICE_ENTRY_PATTERN = re.compile(
     r"价格|价钱|房价|房费|费用|收费|多少钱|参考价|\bprices?\b|\brates?\b|\bcosts?\b|\bfees?\b",
     re.IGNORECASE,
@@ -1703,22 +1701,22 @@ class DeepSeekGuestAssistant:
                     "staff_confirmation_reason": None,
                 }
             )
-        if (
-            transaction_sensitive
-            and not tool_grounded
-            and _MONEY_CLAIM_PATTERN.search(str(updates.get("reply_text", decision.reply_text)))
+        account = asks_account_amount(guest_text)
+        unverified = account or (transaction_sensitive and not tool_grounded)
+        if unverified and MONEY_CLAIM_PATTERN.search(
+            str(updates.get("reply_text", decision.reply_text))
         ):
             # 房价、房费只能来自实时查询。没有工具结果时模型给出的金额一律不发出，
-            # 交由员工核实，避免高置信度的编造价格直接到客人手里。
-            logger.info("交易金额缺少实时依据，改为待员工确认")
+            # 仅提示客人如何核实，标记本身没有触发人工通知。
+            logger.info("交易金额缺少依据，已移除金额断言")
             updates.update(
                 {
-                    "reply_text": (
+                    "reply_text": account_reply(decision.language) if account else (
                         "Prices and availability need a live check, so I can't confirm "
-                        "an amount here. A staff member will confirm it for you."
+                        "an amount here. Please check with the host."
                         if decision.language is Language.EN
                         else "房价和房态以实时查询为准，当前无法确认具体金额，"
-                        "稍后由工作人员为您核实。"
+                        "请联系工作人员核实。"
                     ),
                     "knowledge_gap": False,
                     "knowledge_gap_topic": None,
@@ -4350,7 +4348,8 @@ class DeepSeekGuestAssistant:
         )
         # 追问沿用上文话题：只用于知识检索、证据判定与本店事实过滤；模型看到的
         # 问题、工具开放和交易判断仍用客人原话（Spec F3）。
-        knowledge_question = carry_followup_topic(question_text, earlier_guest)
+        followup = resolve_followup_topic(question_text, earlier_guest)
+        knowledge_question = followup or question_text
         local_today = self._local_date_provider()
         # 客人确认的住宿优先；没有确认时，用会话层按订单识别出的住宿（Spec F1）。
         confirmed_stay = (
@@ -4394,7 +4393,24 @@ class DeepSeekGuestAssistant:
             )
         price_clarification: ReplyPart | None = None
         early_reply: AssistantDecision | None = None
-        if not service_fee_followup and self._price_question_needs_dates(
+        if followup is None:
+            early_reply = AssistantDecision(
+                reply_text=("Which item are you asking about?" if language is Language.EN
+                            else "您指的是刚才提到的哪一项呢？"),
+                language=language, intent="clarification", confidence=1,
+            )
+        elif (asks_account_amount(question_text) and not asks_room_price(question_text)
+              and not asks_stay_availability(question_text)
+              and not detect_property_topics(question_text)
+              and not public_clauses and not is_service_request(question_text)
+              and not has_facility_fault_signal(question_text)
+              and not resolve_handoff_reason(question_text, plan)):
+            # 仅问账务时不让规划误标的住宿查询触发日期追问或日历工具。
+            early_reply = AssistantDecision(
+                reply_text=account_reply(language), language=language, intent="payment",
+                confidence=1, staff_confirmation_required=True,
+            )
+        elif not service_fee_followup and self._price_question_needs_dates(
             price_question, messages, request_context
         ):
             priced = [

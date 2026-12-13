@@ -93,6 +93,7 @@ def test_followup_borrows_the_most_recent_topic_from_all_earlier_messages() -> N
     assert carry_followup_topic("It is free?", ["Do you have parking?"]).startswith("parking：")
     for unchanged in ("ok", "好的", "黄鹤楼在哪", "那302多少钱？", "武汉哪里好玩"):
         assert carry_followup_topic(unchanged, history) == unchanged
+    assert carry_followup_topic("那要钱吗", ["停车方便吗？早餐几点"]) == "那要钱吗"
     assert carry_followup_topic("那要钱吗", []) == "那要钱吗"
 
 

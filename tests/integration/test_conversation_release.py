@@ -132,3 +132,68 @@ async def test_idle_release_threshold_is_five_minutes(tmp_path):
         await session.flush()
         assert await repo.list_idle_human_conversations(now=now, limit=10) == (ids[1],)
     await engine.dispose()
+
+
+async def test_auto_release_notification_keeps_released_handoff_reason(tmp_path):
+    """交还审计先落库后发通知：活跃保护原因归空，但交还通知仍写明本次真实转人工原因。"""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from homestay_bot.application import _notify_conversation_release
+    from homestay_bot.domain.models import Job
+
+    class _Registry:
+        """只提供值班员工编号的最小运行时替身，不访问企业微信。"""
+
+        def acquire(self):
+            """返回无外部客户端的只读凭据包。"""
+
+            @asynccontextmanager
+            async def bundle():
+                yield SimpleNamespace(wecom=None, agent_id=1000002, duty_userids=("duty-1",))
+
+            return bundle()
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'release_notify.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    async with factory() as session:
+        repo = SQLAlchemyOperationsRepository(session)
+        conversation = Conversation(
+            open_kfid="wk-rel", external_userid="wm-rel", mode=ConversationMode.HUMAN_ACTIVE
+        )
+        session.add(conversation)
+        await session.flush()
+        await repo.record_handoff(
+            conversation_id=conversation.id, customer_id=None, reason="price"
+        )
+        audit = await session.scalar(
+            select(AuditLog).where(AuditLog.target_id == str(conversation.id))
+        )
+        audit.created_at = now - timedelta(minutes=10)
+        await session.flush()
+
+        async def notify(conversation_id: int) -> None:
+            """同事务调用真实交还通知。"""
+            await _notify_conversation_release(
+                session,
+                registry=_Registry(),
+                public_base_url="https://admin.invalid",
+                conversation_id=conversation_id,
+                now=now,
+            )
+
+        released = await TaskLifecycleService(
+            repo, release_repository=repo, release_notifier=notify
+        ).release_idle_conversations(now=now)
+        assert released == 1
+        assert await repo.latest_handoff_reason(conversation.id) is None
+        assert await repo.last_handoff_reason(conversation.id) == "price"
+        internal = await session.scalar(
+            select(Job).where(Job.job_type == "wecom_send_internal_text")
+        )
+        assert internal is not None
+        assert "转人工原因「价格协商」，问题仍待处理" in internal.payload["content"]
+    await engine.dispose()

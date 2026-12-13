@@ -3858,3 +3858,40 @@ async def test_receipt_fault_every_time_ends_in_existing_unavailable_exit() -> N
     with pytest.raises(AssistantUnavailableError):
         await _respond_stay(assistant, "今天还有房吗？")
     assert 1 <= len(completions.requests) <= 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claim", ["实付328元", "You paid 328 CNY", "CNY 328"])
+async def test_payment_is_not_a_calendar_price(claim):
+    """实付无账务凭据时，主回复和独立发前校验都不报价、不追问未来日期。"""
+    from homestay_bot.services.answer_policy import asks_room_price, is_transaction_sensitive
+    from homestay_bot.services.reply_plan import prepare_planned_reply
+
+    question = "我已经退房了，这单实付多少"
+    assert is_transaction_sensitive(question)
+    assert not asks_room_price("How much did I pay?")
+    decision, _ = await _respond_with(question, claim, [])
+    prepared = prepare_planned_reply([], fallback=claim, language=Language.ZH, question=question)
+    for text in (decision.reply_text, prepared):
+        assert "328" not in text and "入住" not in text and "账单" in text
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_fee_requests_clarification():
+    """上一条同时问停车和早餐，费用追问不猜对象。"""
+    decision, _ = await _respond_with("那要钱吗", "停车免费", [], history=[
+        {"role": "user", "content": "停车方便吗？早餐几点"},
+    ])
+    assert "哪一项" in decision.reply_text
+
+
+def test_mixed_payment_keeps_other_reply_parts():
+    """账单没有证据不影响独立停车答复，公开来源不能为支付背书。"""
+    from homestay_bot.services.reply_plan import ReplyPart, prepare_planned_reply
+
+    text = prepare_planned_reply([
+        ReplyPart(question="实付多少", text="You paid 328 CNY", status="grounded"),
+        ReplyPart(question="停车怎么走", text="请沿主路直行。", status="grounded"),
+    ], fallback="", language=Language.ZH, question="实付多少？停车怎么走")
+    assert "328" not in text
+    assert "账单" in text and "直行" in text

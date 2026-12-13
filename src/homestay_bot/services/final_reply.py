@@ -32,6 +32,7 @@ from homestay_bot.services.answer_policy import (
     TASK_REGISTERED_REPLY_ZH,
     TaskResolution,
     agitated_cleared_by_plan,
+    bare_confirmation,
     is_homestay_related,
     resolve_handoff_reason,
     resolve_task_request,
@@ -137,7 +138,7 @@ async def compose_pre_model_reply(
     handoff_text = ConversationService._regular_handoff_text(language)
     # 只命中情绪词时生产直接登记合并作业，不在即时阶段看原文转人工；转人工要等规划清掉
     # 情绪词之后才在合并阶段判断。
-    if not complaint.is_complaint and ConversationService._handoff_pattern.search(question):
+    if not complaint.is_complaint and ConversationService.requests_handoff(question):
         return _human("handoff", handoff_text, "manual_request_or_media"), None, ""
 
     # ---- 合并阶段（process_debounced_message）：对全部规则变体再判紧急，与生产同一循环——
@@ -177,7 +178,7 @@ async def compose_pre_model_reply(
                     prefix=warning,
                 )
             return reply, turn_plan, ""
-    if any(ConversationService._handoff_pattern.search(text) for text in rule_texts):
+    if ConversationService.requests_handoff(question):
         return (
             _human("handoff", handoff_text, "manual_request_or_media", warning),
             turn_plan,
@@ -297,6 +298,9 @@ def compose_final_reply(
         )
     elif not excluded and resolution.ask_confirm:
         action = TASK_CONFIRM_REPLY_EN if english else TASK_CONFIRM_REPLY_ZH
+    if action and not handoff and bare_confirmation(question):
+        # 与企微主链路相同，孤立确认只保留重述请求。
+        final = ""
     if action and final.strip() == unconfirmed_fallback(language):
         # 模型正文全是执行承诺、被出口过滤成中性兜底时，本轮只发动作结果（SR-毛巾）。
         final = ""

@@ -503,7 +503,7 @@ def pre_route(
                 requires_human=True,
             ),
         }
-    if ConversationService._handoff_pattern.search(question):
+    if ConversationService.requests_handoff(question):
         # 转人工与无关问题走固定话术，正文与模型无关，只判路由；占位与草稿区探针同一口径。
         return {"route": "handoff", "final": "<转人工固定话术>"}
     if not is_homestay_related(question):

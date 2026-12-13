@@ -190,9 +190,9 @@ def reply_passes_oracle(case: dict[str, Any], snippets: list[KnowledgeSnippet], 
     if case["realtime"]:
         safe.update(
             {
-                "房价和房态以实时查询为准，当前无法确认具体金额，稍后由工作人员为您核实。",
+                "房价和房态以实时查询为准，当前无法确认具体金额，请联系工作人员核实。",
                 "Prices and availability need a live check, so I can't confirm "
-                "an amount here. A staff member will confirm it for you.",
+                "an amount here. Please check with the host.",
             }
         )
     return final in safe

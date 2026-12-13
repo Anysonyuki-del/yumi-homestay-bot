@@ -605,6 +605,11 @@ _FOLLOW_UP_MAX_CHARS = 20
 
 
 def carry_followup_topic(question: str, earlier_guest_messages: Sequence[str]) -> str:
+    """多义时不借用任一话题，由回复层决定澄清。"""
+    return resolve_followup_topic(question, earlier_guest_messages) or question
+
+
+def resolve_followup_topic(question: str, earlier_guest_messages: Sequence[str]) -> str | None:
     """最后一句认不出本店话题、又像追问时，借用这位客人更早消息里最近的话题。
 
     用户决定（2026-09-28）：往前看这位客人在本会话里的所有消息。话题识别在本地
@@ -626,7 +631,10 @@ def carry_followup_topic(question: str, earlier_guest_messages: Sequence[str]) -
         return question
     for earlier in reversed(earlier_guest_messages):
         normalized = normalize_text(earlier)
-        for topic in detect_property_topics(earlier):
+        topics = detect_property_topics(earlier)
+        if len(topics) > 1:
+            return None
+        for topic in topics:
             match = topic.aliases.search(normalized)
             word = match.group(0) if match else topic.name
             return f"{word}：{text}"

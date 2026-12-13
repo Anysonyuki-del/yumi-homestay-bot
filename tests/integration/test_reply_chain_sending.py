@@ -513,3 +513,43 @@ def test_failure_payload_keeps_the_raw_part_index() -> None:
         "index": "x",
         "total": 3,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("followup,exempt,before", [
+    ("改后天", False, True), ("改后天", False, False),
+    ("改后天", True, False), ("早餐几点", False, False),
+])
+async def test_corrected_availability_retry(
+    sqlite_factory, monkeypatch, followup, exempt, before,
+):
+    """真实 worker 复核失败回执前和重试排队后的改日，保留无关消息及紧急豁免。"""
+    async with sqlite_factory() as session:
+        session.add(Conversation(id=1, open_kfid="wk", external_userid="wm"))
+        await session.flush()
+        messages = MessageService(SQLAlchemyMessageRepository(session))
+
+        async def guest(key, text):
+            """以真实入库顺序模拟同一会话的追问。"""
+            await messages.record_incoming(1, IncomingMessage(
+                key, "wk", "wm", MessageOrigin.GUEST, "text", text, datetime.now(UTC)
+            ))
+
+        await guest("q", "明天有房吗")
+        await messages.record_bot(1, "a", "明天有房", metadata={
+            "source_guest_message_id": "q", "stale_exempt": exempt,
+        })
+        if before:
+            await guest("date", followup)
+        for _ in range(2):
+            assert await application._handle_guest_delivery_failure(session, "a", fail_type=10)
+        if not before:
+            await guest("date", followup)
+        await session.commit()
+    client = FakeWeCom()
+    await _run_until_idle(sqlite_factory, client, monkeypatch)
+    assert client.sent == (["明天有房"] if exempt or followup == "早餐几点" else [])
+    assert len(await _guest_send_jobs(sqlite_factory)) == int(not before)
+    async with sqlite_factory() as session:
+        failed = await session.scalar(select(Message).where(Message.external_message_id == "a"))
+        assert not failed.message_metadata.get("delivery_retry_pending")

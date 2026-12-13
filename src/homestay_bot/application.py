@@ -132,6 +132,7 @@ from homestay_bot.services.admin_passwords import (
     ADMIN_PASSWORD_HASHER,
     validate_admin_password_hash,
 )
+from homestay_bot.services.answer_policy import asks_room_price, asks_stay_availability
 from homestay_bot.services.approval_page_service import (
     ApprovalPageService,
     ApprovalPageView,
@@ -375,6 +376,35 @@ async def _latest_conversation_handoff_id(session: AsyncSession, conversation_id
     return int(latest_id or 0)
 
 
+async def _retry_query_corrected(session: AsyncSession, original: Message) -> bool:
+    """只对精确关联的房态或房价问题检查明确改日，普通聊天不撤销重试。"""
+    metadata = original.message_metadata or {}
+    boundary = metadata.get("source_guest_message_id")
+    if not boundary or metadata.get("stale_exempt"):
+        return False
+    source = await session.scalar(select(Message).where(
+        Message.conversation_id == original.conversation_id,
+        Message.external_message_id == boundary, Message.origin == MessageOrigin.GUEST,
+    ))
+    if source is None:
+        return False
+    if not source.content:
+        return "cleared_by" in (source.message_metadata or {})
+    if not (asks_stay_availability(source.content) or asks_room_price(source.content)):
+        return False
+    later = await session.scalars(select(Message.content).where(
+        Message.conversation_id == original.conversation_id, Message.id > source.id,
+        Message.origin == MessageOrigin.GUEST, Message.message_type == "text",
+    ))
+    return any(re.search(
+        r"^(?:那|我想|麻烦|请|帮我|日期|入住日期|入住时间|房间|不对[，,]?|\s)*"
+        r"(?:改|换|更正)(?:成|为|到|一下|查|看)?\s*"
+        r"(?:今天|今晚|明天|明晚|后天|后晚|大后天|下?周[一二三四五六日天末]|\d{1,2}[月号日/-])"
+        r"|^change (?:it |the date )?to (?:tomorrow|today|the day after tomorrow)",
+        value or "", re.I,
+    ) for value in later)
+
+
 async def _guest_reply_is_stale(
     session: AsyncSession,
     payload: dict[str, Any],
@@ -406,6 +436,10 @@ async def _guest_reply_is_stale(
     if payload.get("stale_exempt"):
         # 紧急安全提示、客诉首响、转人工确认：排队期间来了新消息也必须送达。
         return False
+    if payload.get("retry_of_message_id"):
+        # 改写重试和原文重试共用末次复核，不能按“有任何新消息”丢弃。
+        original = await session.get(Message, int(payload["retry_of_message_id"]))
+        return original is not None and await _retry_query_corrected(session, original)
     if not boundary or not open_kfid or not external_userid:
         return False
     conversation_id = await repository.find_conversation_id(
@@ -1163,6 +1197,9 @@ async def _handle_guest_delivery_failure(
         message.message_metadata = metadata
         await session.flush()
         return False
+    if await _retry_query_corrected(session, message):
+        await _settle_retry_origin(session, {"retry_of_message_id": message.id})
+        return True
     if fail_type == 13:
         if metadata.get("delivery_rewrite_pending"):
             return False
@@ -3743,6 +3780,7 @@ async def _run_worker_loop(
                     """发送客人回复并回写真实 msgid，同时更新客诉投递状态。"""
                     source_message_id = str(payload.get("source_message_id", ""))
                     if await _guest_reply_is_stale(session, payload):
+                        await _settle_retry_origin(session, payload)
                         # 生成阶段的过时判定管不到排队期间：入队时有效的回复，可能
                         # 在真正出站前已经被新的客人消息或人工回复取代，发出去就会
                         # 打断人工、或回答一个已经不成立的问题。这里记可审计的跳过
@@ -3803,6 +3841,8 @@ async def _run_worker_loop(
                                 payload.get("delivery_retry_count", 0) or 0
                             ),
                         }
+                        if payload.get("stale_exempt"):
+                            metadata["stale_exempt"] = True
                         retry_of_message_id = payload.get("retry_of_message_id")
                         if retry_of_message_id:
                             metadata["retry_of_message_id"] = str(retry_of_message_id)
@@ -4521,7 +4561,8 @@ async def _notify_conversation_release(
         else ""
     )
     operations = SQLAlchemyOperationsRepository(session)
-    pending = await operations.latest_handoff_reason(conversation_id)
+    # 交还审计已在本事务先落库，读取本轮被交还的接管原因不能被 conversation_release 截断。
+    pending = await operations.last_handoff_reason(conversation_id)
     # 管家接入过的会话由交还入口登记的任务结束原生会话并发结束语；没人接入过的，
     # 客人还停在「我会联系管家」，这里补一句说明（用户 2026-09-29 确认文案）。
     accepted = await operations.handoff_accepted(conversation_id)

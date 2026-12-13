@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from homestay_bot.domain.enums import BusinessTaskType
+from homestay_bot.domain.enums import BusinessTaskType, Language
 from homestay_bot.services.knowledge_service import detect_property_topics
 from homestay_bot.services.turn_plan import REQUEST_KINDS, PlanOutcome, plan_risks, usable_plan
 
@@ -187,9 +187,31 @@ def asks_stay_availability(text: str) -> bool:
     return _STAY_INTENT_PATTERN.search(text) is not None
 
 
+def asks_account_amount(text: str) -> bool:
+    """历史支付和退款金额只能由账务记录证明，房态日历不能证明。"""
+    return bool(re.search(
+        r"实付|实际支付|已(?:经)?(?:支付|付款)|付了|扣了|支付金额|付款金额|退多少|退了多少|退款金额|"
+        r"退(?:款|钱|费).{0,8}(?:多少|几元)|退了(?:多少|几|\d)|\bpaid\b(?!\s+(?:parking|breakfast|service))|"
+        r"how much (?:did I pay|was I charged)|"
+        r"amount (?:paid|charged)|refund amount|how much.{0,20}refund|refunded", text, re.I,
+    ))
+
+
+MONEY_CLAIM_PATTERN = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:元|块|yuan|rmb|cny)|(?:[¥￥$]|CNY|RMB)\s*\d", re.I,
+)
+
+
+def account_reply(language: Language) -> str:
+    """系统没有可信支付流水，不用日历参考价推算历史实付和退款。"""
+    return ("I can't verify the payment or refund amount here. Please check your order statement."
+            if language is Language.EN else "目前无法核实实付或退款金额，请以订单账单为准。")
+
+
 def is_transaction_sensitive(text: str) -> bool:
     """判断文本是否涉及不能依靠模型猜测的交易事实。"""
-    return _TRANSACTION_PATTERN.search(text) is not None or asks_stay_availability(text)
+    return bool(_TRANSACTION_PATTERN.search(text) or asks_stay_availability(text)
+                or asks_account_amount(text))
 
 
 def is_property_specific(text: str) -> bool:
@@ -243,12 +265,22 @@ def handoff_reason(text: str) -> str | None:
 
 def asks_room_price(text: str) -> bool:
     """判断客人是否在问房价；早餐、停车、洗衣这类服务收费由审核知识回答，不算。"""
-    return _ROOM_PRICE_PATTERN.search(text) is not None and not is_static_service_fee(text)
+    clauses = re.split(r"[，,。？?！!；;\n]", text) if asks_account_amount(text) else [text]
+    return any(
+        _ROOM_PRICE_PATTERN.search(clause) and not asks_account_amount(clause)
+        and not is_static_service_fee(clause)
+        for clause in clauses
+    )
+
+
+def mentions_homestay_topic(text: str) -> bool:
+    """只认明确主题词，核验时不能把普通短答默认当作咨询。"""
+    return _HOMESTAY_RELATED_PATTERN.search(text) is not None
 
 
 def is_homestay_related(text: str) -> bool:
     """判断问题是否属于民宿住宿或武汉旅行助手范围。"""
-    if _HOMESTAY_RELATED_PATTERN.search(text) is not None:
+    if mentions_homestay_topic(text):
         return True
     # “好的”“两个人”等短承接语缺少主题词，继续交给会话上下文判断；
     # 只对明确落在其他专业领域的问题执行本地拒答。
@@ -319,6 +351,8 @@ def is_booking_action_request(text: str) -> bool:
 
 def is_static_service_fee(text: str) -> bool:
     """识别可用审核知识回答的服务收费；明确订单、房价、退款仍保持交易边界。"""
+    if asks_account_amount(text):
+        return False
     if _LODGING_PRICE_PATTERN.search(text) or asks_stay_availability(text) or re.search(
         r"房价|房费|订房|预订|订单"
         r"|退款|退费|退多少|取消|改期|支付|付款|到账|发票金额|availability|reschedule"
@@ -410,6 +444,11 @@ def _lexical_facility(text: str) -> bool:
     return has_facility_fault_signal(text) and facility_fault_exclusion(text) is None
 
 
+def bare_confirmation(text: str) -> bool:
+    """只识别独立确认，不干扰带对象的正常请求。"""
+    return bool(re.fullmatch(r"\s*(?:确认|确认了|confirm(?:ed)?)[。.!！\s]*", text, re.I))
+
+
 def resolve_task_request(plan_outcome: PlanOutcome | None, text: str) -> TaskResolution:
     """所有任务写入口共用的判定：相同计划与正文必得相同结论（V3-R5、V4-R3、V4-R5）。
 
@@ -419,6 +458,9 @@ def resolve_task_request(plan_outcome: PlanOutcome | None, text: str) -> TaskRes
     话术（D13）；设施有故障信号时给安全提示并请客人确认（D14）。
     """
     plan = usable_plan(plan_outcome, text)
+    # 独立“确认”没有可核验的服务对象，不能用模型补写的对象登记。
+    if bare_confirmation(text):
+        return TaskResolution(ask_confirm=True, planned=plan is not None)
     if plan is None:
         if _lexical_facility(text):
             return TaskResolution(ask_confirm=True, safety_tip=True)
@@ -479,16 +521,16 @@ def resolve_task_request(plan_outcome: PlanOutcome | None, text: str) -> TaskRes
     )
 
 
-TASK_CONFIRM_REPLY_ZH = "请问需要我们现在为您安排什么？确认后我马上登记。"
+TASK_CONFIRM_REPLY_ZH = "请再说一下具体问题或需要安排的服务，方便核对。"
 TASK_CONFIRM_REPLY_EN = (
-    "What would you like us to arrange for you now? Once you confirm, I'll register it right away."
+    "Please describe the issue or service you need again."
 )
 # 请求登记且管家通知入队后的固定收尾；会话服务与离线出口镜像（final_reply）共用。
 TASK_REGISTERED_REPLY_ZH = "您的请求已登记，管家通知已提交，尚待管家确认。"
 TASK_REGISTERED_REPLY_EN = (
     "Your request is registered and a staff notification is queued; it awaits confirmation."
 )
-FACILITY_CONFIRM_REPLY_ZH = "如需安排维修，请回复确认，确认后我马上登记。"
+FACILITY_CONFIRM_REPLY_ZH = "如需安排维修，请回复确认并说明具体故障。"
 FACILITY_CONFIRM_REPLY_EN = (
-    "If you'd like us to arrange a repair, please reply to confirm and I'll register it right away."
+    "For a repair, please confirm and describe the specific fault."
 )
